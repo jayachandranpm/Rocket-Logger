@@ -1,14 +1,15 @@
 /**
- * Google Gemini AI Service
+ * Google Gemini AI Service - with persistent chat history
  */
 
 const { GoogleGenerativeAI } = require('@google/generative-ai');
+const db = require('./database');
 
 class GeminiService {
   constructor(apiKey) {
     this.genAI = new GoogleGenerativeAI(apiKey);
     this.model = this.genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
-    this.chatHistory = [];
+    this.chatHistory = []; // In-memory fallback
   }
 
   _buildContext(telemetryStats, anomalySummary) {
@@ -40,37 +41,108 @@ RULES:
 3. When asked to visualise, return a JSON chart config inside <chart> tags:
    <chart>{"type":"line","params":["velocity_ms"],"timeRange":[0,150],"title":"Velocity","highlightAnomalies":true}</chart>
 4. Reference anomaly event IDs (EVT-XXX) when relevant.
-5. Be concise and technical.`;
+5. Always provide a comprehensive text response alongside any chart requests.
+6. Be concise and technical.`;
   }
 
-  async chat(message, telemetryStats, anomalySummary) {
+  /**
+   * Get or load chat history from database
+   */
+  _getSessionHistory(sessionId) {
+    try {
+      return db.getChatHistory(sessionId, 50);
+    } catch (error) {
+      console.error('  [gemini] Error loading chat history:', error.message);
+      return [];
+    }
+  }
+
+  /**
+   * Save message to database
+   */
+  _saveToDB(sessionId, role, content, chartRequest = null) {
+    try {
+      db.addChatMessage(sessionId, role, content, chartRequest);
+    } catch (error) {
+      console.error('  [gemini] Error saving message to database:', error.message);
+    }
+  }
+
+  /**
+   * Chat with context - persists to database
+   */
+  async chat(message, telemetryStats, anomalySummary, sessionId = 'default') {
     try {
       const ctx = this._buildContext(telemetryStats, anomalySummary);
-      const prompt = `${ctx}\n\nHISTORY:\n${this.chatHistory.map(h => `${h.role}: ${h.content}`).join('\n')}\n\nUSER: ${message}\n\nRespond technically. If the user asks for a chart include a <chart>{...}</chart> JSON block.`;
+      
+      // Load conversation history from database
+      const sessionHistory = this._getSessionHistory(sessionId);
+      const historyText = sessionHistory
+        .map(h => `${h.role}: ${h.content}`)
+        .join('\n');
+
+      const prompt = `${ctx}\n\nHISTORY:\n${historyText}\n\nUSER: ${message}\n\nRespond technically with a comprehensive text response. If the user asks for a chart include a <chart>{...}</chart> JSON block. Always provide both detailed analysis text AND the chart request (if applicable).`;
 
       const result = await this.model.generateContent(prompt);
       const response = result.response.text();
 
-      this.chatHistory.push({ role: 'User', content: message });
-      this.chatHistory.push({ role: 'Assistant', content: response });
-      if (this.chatHistory.length > 20) this.chatHistory = this.chatHistory.slice(-14);
+      // Save user message to database
+      this._saveToDB(sessionId, 'User', message);
 
+      // Parse chart from response
       const chartMatch = response.match(/<chart>([\s\S]*?)<\/chart>/);
       let chartRequest = null;
       let cleanResponse = response;
+      
       if (chartMatch) {
-        try { chartRequest = JSON.parse(chartMatch[1]); } catch (_) {}
+        try { 
+          chartRequest = JSON.parse(chartMatch[1]);
+        } catch (_) {
+          console.warn('  [gemini] Failed to parse chart JSON');
+        }
         cleanResponse = response.replace(/<chart>[\s\S]*?<\/chart>/, '').trim();
       }
 
-      return { text: cleanResponse, chartRequest };
+      // Save assistant message with chart to database
+      this._saveToDB(sessionId, 'Assistant', cleanResponse, chartRequest);
+
+      return { 
+        text: cleanResponse, 
+        chartRequest,
+        sessionId,
+        persistedToDB: true
+      };
     } catch (error) {
       console.error('Gemini API Error:', error.message);
-      return { text: `AI Service Error: ${error.message}. Check your GEMINI_API_KEY in .env.`, chartRequest: null };
+      return { 
+        text: `AI Service Error: ${error.message}. Check your GEMINI_API_KEY.`, 
+        chartRequest: null,
+        sessionId,
+        persistedToDB: false
+      };
     }
   }
 
-  resetChat() { this.chatHistory = []; }
+  /**
+   * Reset chat history in database
+   */
+  resetChat(sessionId = 'default') {
+    try {
+      db.clearChatHistory(sessionId);
+      console.log(`  [gemini] Chat history cleared for session: ${sessionId}`);
+      return true;
+    } catch (error) {
+      console.error('  [gemini] Error resetting chat:', error.message);
+      return false;
+    }
+  }
+
+  /**
+   * Get chat history for a session
+   */
+  getHistory(sessionId = 'default') {
+    return this._getSessionHistory(sessionId);
+  }
 }
 
 module.exports = GeminiService;

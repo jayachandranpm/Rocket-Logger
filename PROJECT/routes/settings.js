@@ -1,62 +1,10 @@
 /**
- * Settings Routes  -  API key management with AES-256 encryption
+ * Settings Routes  -  API key management with SQLite + AES-256 encryption
  */
 
 const express = require('express');
 const router = express.Router();
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
-
-const SETTINGS_FILE = path.join(__dirname, '..', 'data', '.settings.enc');
-const ALGORITHM = 'aes-256-gcm';
-
-/* Derive a machine-specific key from hostname + a static salt.
-   This is NOT enterprise-grade HSM security, but is a reasonable
-   approach for a local dev tool -- the key never leaves the machine. */
-function deriveKey() {
-  const hostname = require('os').hostname();
-  const salt = 'rocket-dla-2024-spacex-crs16';
-  return crypto.scryptSync(hostname + salt, 'rocket-salt', 32);
-}
-
-function encrypt(plaintext) {
-  const key = deriveKey();
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
-  let encrypted = cipher.update(plaintext, 'utf8', 'hex');
-  encrypted += cipher.final('hex');
-  const authTag = cipher.getAuthTag().toString('hex');
-  return { iv: iv.toString('hex'), encrypted, authTag };
-}
-
-function decrypt(data) {
-  const key = deriveKey();
-  const iv = Buffer.from(data.iv, 'hex');
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
-  decipher.setAuthTag(Buffer.from(data.authTag, 'hex'));
-  let decrypted = decipher.update(data.encrypted, 'hex', 'utf8');
-  decrypted += decipher.final('utf8');
-  return decrypted;
-}
-
-function loadSettings() {
-  try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      const raw = fs.readFileSync(SETTINGS_FILE, 'utf8');
-      return JSON.parse(raw);
-    }
-  } catch (e) {
-    console.error('  [settings] Failed to load settings:', e.message);
-  }
-  return null;
-}
-
-function saveSettings(settings) {
-  const dir = path.dirname(SETTINGS_FILE);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf8');
-}
+const db = require('../services/database');
 
 /* Callback set by server.js to re-init chatbot when key changes */
 let onApiKeyChanged = null;
@@ -64,38 +12,33 @@ router.setOnApiKeyChanged = (cb) => { onApiKeyChanged = cb; };
 
 /* Get the currently stored API key (decrypted), for internal use */
 router.getStoredApiKey = () => {
-  const settings = loadSettings();
-  if (!settings || !settings.geminiApiKey) return null;
-  try {
-    return decrypt(settings.geminiApiKey);
-  } catch (e) {
-    console.error('  [settings] Decryption failed:', e.message);
-    return null;
-  }
+  return db.getApiKey('gemini');
 };
 
 /* GET /api/settings/status  -  check if a key is configured */
 router.get('/status', (_, res) => {
-  const settings = loadSettings();
-  const hasKey = !!(settings && settings.geminiApiKey);
-  let keyPreview = '';
-  if (hasKey) {
-    try {
-      const key = decrypt(settings.geminiApiKey);
-      keyPreview = key.substring(0, 6) + '...' + key.substring(key.length - 4);
-    } catch (_) {
-      keyPreview = 'decryption-error';
-    }
+  const status = db.getApiKeyStatus('gemini');
+  
+  if (status) {
+    res.json({
+      hasKey: true,
+      keyPreview: '***...***',
+      encryption: 'AES-256-GCM',
+      storage: 'SQLite',
+      ...status
+    });
+  } else {
+    res.json({
+      hasKey: false,
+      keyPreview: null,
+      encryption: 'AES-256-GCM',
+      storage: 'SQLite',
+      configured: false
+    });
   }
-  res.json({
-    hasKey,
-    keyPreview,
-    encryption: 'AES-256-GCM',
-    updatedAt: settings?.updatedAt || null,
-  });
 });
 
-/* POST /api/settings/api-key  -  save encrypted API key */
+/* POST /api/settings/api-key  -  save encrypted API key to SQLite */
 router.post('/api-key', (req, res) => {
   try {
     const { apiKey } = req.body;
@@ -104,37 +47,32 @@ router.post('/api-key', (req, res) => {
     }
 
     const trimmed = apiKey.trim();
-    const encrypted = encrypt(trimmed);
-
-    let settings = loadSettings() || {};
-    settings.geminiApiKey = encrypted;
-    settings.updatedAt = new Date().toISOString();
-    saveSettings(settings);
+    db.saveApiKey('gemini', trimmed, 'Google Gemini API Key');
 
     /* Re-initialise chatbot with new key */
     if (onApiKeyChanged) onApiKeyChanged(trimmed);
 
     const preview = trimmed.substring(0, 6) + '...' + trimmed.substring(trimmed.length - 4);
-    console.log(`  [settings] API key saved and encrypted (${preview})`);
-    res.json({ success: true, keyPreview: preview, encryption: 'AES-256-GCM' });
+    res.json({ 
+      success: true, 
+      keyPreview: preview, 
+      encryption: 'AES-256-GCM',
+      storage: 'SQLite'
+    });
   } catch (e) {
     console.error('  [settings] Save error:', e);
     res.status(500).json({ error: 'Failed to save API key: ' + e.message });
   }
 });
 
-/* DELETE /api/settings/api-key  -  remove stored API key */
+/* DELETE /api/settings/api-key  -  remove stored API key from SQLite */
 router.delete('/api-key', (_, res) => {
   try {
-    let settings = loadSettings() || {};
-    delete settings.geminiApiKey;
-    settings.updatedAt = new Date().toISOString();
-    saveSettings(settings);
+    db.deleteApiKey('gemini');
 
     /* Re-init chatbot without key (fallback mode) */
     if (onApiKeyChanged) onApiKeyChanged(null);
 
-    console.log('  [settings] API key removed');
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ error: 'Failed to remove API key: ' + e.message });

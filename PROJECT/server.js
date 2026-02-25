@@ -6,6 +6,10 @@ require('dotenv').config();
 const express = require('express');
 const path = require('path');
 
+// Initialize SQLite database
+const db = require('./services/database');
+db.initializeDatabase();
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -21,8 +25,8 @@ app.use('/api', apiRoutes);
 app.use('/api/chat', chatbotRoutes);
 app.use('/api/settings', settingsRoutes);
 
-/* Initialise chatbot: prefer stored encrypted key, then .env key */
-const storedKey = settingsRoutes.getStoredApiKey();
+/* Initialise chatbot: prefer stored encrypted key from DB, then .env key */
+const storedKey = db.getApiKey('gemini');
 const envKey = process.env.GEMINI_API_KEY;
 const activeKey = storedKey || (envKey && envKey !== 'YOUR_GEMINI_API_KEY_HERE' ? envKey : null);
 chatbotRoutes.initialize(activeKey, apiRoutes.getDataContext);
