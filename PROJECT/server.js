@@ -1,12 +1,13 @@
 /**
  * Rocket Data Logger & Analyzer  -  Server
+ * Compatible with Vercel serverless & local development
  */
 
 require('dotenv').config();
 const express = require('express');
 const path = require('path');
 
-// Initialize SQLite database
+// Initialize in-memory database
 const db = require('./services/database');
 db.initializeDatabase();
 
@@ -43,8 +44,10 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: err.message });
 });
 
-app.listen(PORT, () => {
-  console.log(`
+/* Only listen when running locally (not on Vercel serverless) */
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`
   +------------------------------------------------------+
   |   ROCKET DATA LOGGER & ANALYZER                      |
   |   Server running at http://localhost:${PORT}             |
@@ -52,5 +55,9 @@ app.listen(PORT, () => {
   |   Dashboard:  http://localhost:${PORT}                   |
   |   API:        http://localhost:${PORT}/api/status         |
   +------------------------------------------------------+
-  `);
-});
+    `);
+  });
+}
+
+/* Export for Vercel serverless */
+module.exports = app;

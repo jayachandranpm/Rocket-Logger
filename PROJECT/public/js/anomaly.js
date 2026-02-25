@@ -1,217 +1,144 @@
-/* ===================================================
-   anomaly.js  --  Anomaly display module
-   =================================================== */
-
+/* =======================================================
+   anomaly.js — Anomaly Module (ApexCharts version)
+   ======================================================= */
 const AnomalyModule = (() => {
-  let anomalies = [];
-  let events = [];
-  let activeFilter = 'all';
+  let anomalies=[], events=[], regions=[], currentFilter='all';
 
-  async function loadAnomalies() {
-    try {
-      const [anomRes, evtRes] = await Promise.all([
-        fetch('/api/anomalies'),
-        fetch('/api/anomalies/events')
-      ]);
-      const anomData = await anomRes.json();
-      const evtData = await evtRes.json();
-      anomalies = Array.isArray(anomData) ? anomData : (anomData.anomalies || []);
-      events = Array.isArray(evtData) ? evtData : (evtData.events || []);
-    } catch (e) {
-      console.error('Failed to load anomalies:', e);
-      anomalies = [];
-      events = [];
-    }
+  async function loadAnomalies(){
+    try{
+      const [aRes,eRes]=await Promise.all([fetch('/api/anomalies'),fetch('/api/anomalies/events')]);
+      anomalies=await aRes.json(); events=await eRes.json();
+      regions=buildRegions(anomalies);
+      updateBadge();
+    }catch(e){ console.warn('Failed to load anomalies',e); }
   }
 
-  function getSeverityLabel(severity) {
-    return severity || 'CAUTION';
+  function buildRegions(list){
+    if(!list.length) return [];
+    const out=[];let cur=null;
+    const sorted=[...list].sort((a,b)=>a.missionTime-b.missionTime);
+    sorted.forEach(a=>{
+      if(!cur||a.missionTime-cur.end>5){
+        if(cur) out.push(cur);
+        cur={start:a.missionTime,end:a.missionTime,severity:a.severity,count:1,types:new Set([a.type])};
+      } else {
+        cur.end=a.missionTime; cur.count++;
+        cur.types.add(a.type);
+        if(a.severity==='CRITICAL') cur.severity='CRITICAL';
+        else if(a.severity==='WARNING'&&cur.severity!=='CRITICAL') cur.severity='WARNING';
+      }
+    });
+    if(cur) out.push(cur);
+    return out;
   }
 
-  function renderAnomalySummaryBar(container) {
-    const total = anomalies.length;
-    const critical = anomalies.filter(a => a.severity === 'CRITICAL').length;
-    const warning = anomalies.filter(a => a.severity === 'WARNING').length;
-    const caution = anomalies.filter(a => a.severity === 'CAUTION').length;
-    const evtCount = events.length;
+  function updateBadge(){
+    const b=document.getElementById('anomaly-badge');
+    if(b){ b.textContent=anomalies.length; b.style.display=anomalies.length?'flex':'none'; }
+  }
 
-    container.innerHTML = `
-      <div class="anomaly-summary-bar">
-        <div class="summary-card">
-          <div class="icon" style="color:var(--accent-cyan)">#</div>
-          <div class="info"><h4>${total}</h4><span>Total Anomalies</span></div>
-        </div>
-        <div class="summary-card">
-          <div class="icon" style="color:var(--accent-red)">!</div>
-          <div class="info"><h4>${critical}</h4><span>Critical</span></div>
-        </div>
-        <div class="summary-card">
-          <div class="icon" style="color:var(--accent-yellow)">W</div>
-          <div class="info"><h4>${warning}</h4><span>Warning</span></div>
-        </div>
-        <div class="summary-card">
-          <div class="icon" style="color:var(--accent-blue)">C</div>
-          <div class="info"><h4>${caution}</h4><span>Caution</span></div>
-        </div>
-        <div class="summary-card">
-          <div class="icon" style="color:var(--accent-purple)">E</div>
-          <div class="info"><h4>${evtCount}</h4><span>Events</span></div>
-        </div>
-      </div>
+  function getAnomalies(filter){
+    if(!filter||filter==='all') return anomalies;
+    return anomalies.filter(a=>a.severity===filter);
+  }
+  function getEvents(){ return events; }
+  function getRegions(){ return regions; }
 
-      <div class="filter-pills" style="margin-bottom:16px">
-        <button class="filter-pill ${activeFilter === 'all' ? 'active' : ''}" onclick="AnomalyModule.filterAnomalies('all',this)">All (${total})</button>
-        <button class="filter-pill critical ${activeFilter === 'CRITICAL' ? 'active' : ''}" onclick="AnomalyModule.filterAnomalies('CRITICAL',this)">Critical (${critical})</button>
-        <button class="filter-pill warning ${activeFilter === 'WARNING' ? 'active' : ''}" onclick="AnomalyModule.filterAnomalies('WARNING',this)">Warning (${warning})</button>
-        <button class="filter-pill caution ${activeFilter === 'CAUTION' ? 'active' : ''}" onclick="AnomalyModule.filterAnomalies('CAUTION',this)">Caution (${caution})</button>
-      </div>
+  /* Render anomaly summary bar */
+  function renderSummaryBar(containerId){
+    const el=document.getElementById(containerId); if(!el) return;
+    const crit=anomalies.filter(a=>a.severity==='CRITICAL').length;
+    const warn=anomalies.filter(a=>a.severity==='WARNING').length;
+    const caut=anomalies.filter(a=>a.severity==='CAUTION').length;
+    el.innerHTML=`
+      <div class="kpi-card"><div class="kpi-icon blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div><div class="kpi-body"><span class="kpi-label">Total</span><span class="kpi-value">${anomalies.length}</span></div></div>
+      <div class="kpi-card"><div class="kpi-icon red"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg></div><div class="kpi-body"><span class="kpi-label">Critical</span><span class="kpi-value">${crit}</span></div></div>
+      <div class="kpi-card"><div class="kpi-icon amber"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg></div><div class="kpi-body"><span class="kpi-label">Warning</span><span class="kpi-value">${warn}</span></div></div>
+      <div class="kpi-card"><div class="kpi-icon teal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div><div class="kpi-body"><span class="kpi-label">Caution</span><span class="kpi-value">${caut}</span></div></div>
+      <div class="kpi-card"><div class="kpi-icon purple"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></div><div class="kpi-body"><span class="kpi-label">Events</span><span class="kpi-value">${events.length}</span></div></div>
     `;
   }
 
-  function renderAnomalyTable(container, filter) {
-    const list = filter && filter !== 'all' ? anomalies.filter(a => a.severity === filter) : anomalies;
+  /* Render anomaly table */
+  function renderTable(filter){
+    const list=getAnomalies(filter);
+    const tb=document.getElementById('anomaly-table-body'); if(!tb) return;
+    if(!list.length){ tb.innerHTML='<tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:32px">No anomalies detected</td></tr>'; return; }
+    tb.innerHTML=list.map(a=>`<tr>
+      <td><span class="severity-badge ${a.severity}">${a.severity}</span></td>
+      <td>${a.type||''}</td>
+      <td>${a.paramLabel||a.parameter}</td>
+      <td style="font-family:'JetBrains Mono',monospace;font-size:12px">${typeof a.value==='number'?a.value.toFixed(2):a.value}${a.unit?' '+a.unit:''}</td>
+      <td style="font-family:'JetBrains Mono',monospace;font-size:12px">T+${a.missionTime}s</td>
+      <td style="font-size:12px">${a.description||''}</td>
+      <td><button class="btn-view" onclick="AnomalyModule.viewChart('${a.parameter}',${a.missionTime})">View</button></td>
+    </tr>`).join('');
+  }
 
-    if (list.length === 0) {
-      container.innerHTML = '<p style="color:var(--text-muted);padding:20px;text-align:center;">No anomalies detected for this filter.</p>';
-      return;
-    }
-
-    let rows = '';
-    list.forEach((a, i) => {
-      rows += `<tr>
-        <td style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-muted)">${i + 1}</td>
-        <td style="font-family:'JetBrains Mono',monospace">${Number(a.time).toFixed(1)}s</td>
-        <td>${a.parameter || '-'}</td>
-        <td><span class="severity-badge ${a.severity}">${getSeverityLabel(a.severity)}</span></td>
-        <td>${a.type || '-'}</td>
-        <td style="font-family:'JetBrains Mono',monospace">${typeof a.value === 'number' ? a.value.toFixed(4) : a.value || '-'}</td>
-        <td style="max-width:240px;font-size:12px;color:var(--text-secondary)">${a.message || '-'}</td>
-        <td><button class="btn-view-chart" onclick="AnomalyModule.viewAnomalyChart('${a.parameter}',${a.time})">View</button></td>
-      </tr>`;
+  /* Render anomaly timeline bar chart */
+  function renderTimeline(containerId, filter){
+    const list=getAnomalies(filter);
+    if(!list.length){ document.getElementById(containerId).innerHTML='<p style="text-align:center;padding:40px;color:#94a3b8">No anomalies to display</p>'; return; }
+    const bins={};
+    list.forEach(a=>{ const k=Math.floor(a.missionTime/10)*10; bins[k]=(bins[k]||0)+1; });
+    const labels=Object.keys(bins).sort((a,b)=>a-b);
+    const data=labels.map(k=>bins[k]);
+    const colors=labels.map(k=>{
+      const mx=list.filter(a=>Math.floor(a.missionTime/10)*10==k).reduce((s,a)=>a.severity==='CRITICAL'?'CRITICAL':a.severity==='WARNING'&&s!=='CRITICAL'?'WARNING':s,'CAUTION');
+      return mx==='CRITICAL'?'#ef4444':mx==='WARNING'?'#f59e0b':'#0ea5e9';
     });
-
-    container.innerHTML = `
-      <div class="anomaly-table-container">
-        <table class="anomaly-table">
-          <thead><tr>
-            <th>#</th><th>Time</th><th>Parameter</th><th>Severity</th><th>Type</th><th>Value</th><th>Description</th><th></th>
-          </tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
-    `;
+    ChartModule.createBarChart(containerId, labels.map(l=>l+'s'), [{label:'Anomalies',data,color:'#0ea5e9'}], {xTitle:'Mission Time',yTitle:'Count',hideLegend:true});
   }
 
-  function filterAnomalies(filter) {
-    activeFilter = filter;
-    const summaryEl = document.getElementById('anomaly-summary');
-    const tableEl = document.getElementById('anomaly-table');
-    if (summaryEl) renderAnomalySummaryBar(summaryEl);
-    if (tableEl) renderAnomalyTable(tableEl, filter);
+  /* View anomaly in chart modal */
+  function viewChart(param, time){
+    let overlay=document.querySelector('.modal-overlay');
+    if(overlay) overlay.remove();
+    overlay=document.createElement('div');
+    overlay.className='modal-overlay';
+    overlay.onclick=e=>{ if(e.target===overlay) overlay.remove(); };
+    overlay.innerHTML=`<div class="modal-card"><div class="modal-head"><h3>${param} around T+${time}s</h3><button class="modal-close" onclick="this.closest('.modal-overlay').remove()">&times;</button></div><div id="anomaly-zoom-chart" class="chart-area chart-tall"></div></div>`;
+    document.body.appendChild(overlay);
+
+    // Fetch data around anomaly
+    const t0=Math.max(0,time-30), t1=time+30;
+    fetch(`/api/telemetry?startTime=${t0}&endTime=${t1}`).then(r=>r.json()).then(data=>{
+      if(!data.length) return;
+      const labels=data.map(d=>d.mission_time_s);
+      const vals=data.map(d=>d[param]);
+      const annotations={};
+      annotations['anomaly_line']={type:'line',xMin:String(time),xMax:String(time),borderColor:'#ef4444',borderDash:[0],label:{content:'Anomaly',color:'#fff',backgroundColor:'#ef4444'}};
+      ChartModule.createLineChart('anomaly-zoom-chart',labels,[{label:param,data:vals,color:'#0ea5e9'}],{xTitle:'Mission Time (s)',yTitle:param,annotations,hideLegend:true});
+    }).catch(e=>console.error(e));
   }
 
-  async function viewAnomalyChart(param, time) {
-    try {
-      const res = await fetch('/api/telemetry');
-      const data = await res.json();
-      if (!data || !data.length) return;
-
-      const labels = data.map(r => r.mission_time_s);
-      const values = data.map(r => parseFloat(r[param]) || 0);
-      const windowSize = 60;
-      const startT = Math.max(0, time - windowSize);
-      const endT = time + windowSize;
-      const startIdx = labels.findIndex(t => parseFloat(t) >= startT);
-      const endIdx = labels.findIndex(t => parseFloat(t) >= endT);
-      const sliceEnd = endIdx === -1 ? labels.length : endIdx;
-
-      const slicedLabels = labels.slice(startIdx, sliceEnd).map(t => Number(t).toFixed(1));
-      const slicedData = values.slice(startIdx, sliceEnd);
-
-      const modal = document.createElement('div');
-      modal.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.8);z-index:1000;display:flex;align-items:center;justify-content:center;padding:40px;';
-      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
-
-      const card = document.createElement('div');
-      card.style.cssText = 'background:#1a2235;border:1px solid #1e293b;border-radius:16px;padding:24px;width:100%;max-width:900px;max-height:80vh;';
-      modal.id = 'anomaly-zoom-modal';
-      card.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-          <h3 style="color:#e2e8f0;font-size:16px">${param} around T+${Number(time).toFixed(1)}s</h3>
-          <button onclick="document.getElementById('anomaly-zoom-modal').remove()" style="background:none;border:1px solid #1e293b;border-radius:50%;width:32px;height:32px;color:#94a3b8;cursor:pointer;font-size:16px">X</button>
+  /* Render events list */
+  function renderEventsList(containerId){
+    const el=document.getElementById(containerId); if(!el) return;
+    if(!events.length){ el.innerHTML='<div class="card" style="text-align:center;color:#94a3b8;padding:40px">No anomaly events detected</div>'; return; }
+    el.innerHTML=events.map(ev=>{
+      const params=ev.affectedParams||[...new Set(ev.anomalies.map(a=>a.paramLabel||a.parameter))];
+      return `<div class="event-card ${ev.severity}">
+        <div class="event-header">
+          <span class="event-id">${ev.id} <span class="severity-badge ${ev.severity}">${ev.severity}</span></span>
+          <span class="event-time">T+${ev.startTime}s – T+${ev.endTime}s</span>
         </div>
-        <div style="height:350px"><canvas id="anomaly-zoom-chart"></canvas></div>
-      `;
-      modal.appendChild(card);
-      document.body.appendChild(modal);
-
-      const annotations = {
-        anomalyLine: {
-          type: 'line',
-          xMin: Number(time).toFixed(1),
-          xMax: Number(time).toFixed(1),
-          borderColor: '#ef4444',
-          borderWidth: 2,
-          label: { display: true, content: `Anomaly T+${Number(time).toFixed(1)}s`, position: 'start', backgroundColor: 'rgba(239,68,68,0.8)', color: '#fff', font: { size: 11 } }
-        }
-      };
-
-      ChartModule.createLineChart('anomaly-zoom-chart', slicedLabels, [{ label: param, data: slicedData, color: '#06b6d4' }], {
-        xTitle: 'Mission Time (s)',
-        yTitle: param,
-        annotations
-      });
-    } catch (e) {
-      console.error('Error viewing anomaly chart:', e);
-    }
+        <div class="event-params">${params.map(p=>`<span class="event-param-tag">${p}</span>`).join('')}</div>
+        <div class="event-details">${ev.anomalies.slice(0,4).map(a=>`<div class="event-anomaly-item"><span class="severity-badge ${a.severity}">${a.severity}</span> ${a.description||''}</div>`).join('')}
+        ${ev.anomalies.length>4?`<div style="font-size:11px;color:#94a3b8;margin-top:4px">+ ${ev.anomalies.length-4} more anomalies</div>`:''}</div>
+      </div>`;
+    }).join('');
   }
 
-  function renderEventsList(container) {
-    if (!events.length) {
-      container.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px">No anomaly events clustered.</p>';
-      return;
-    }
-
-    let html = '<div class="events-container">';
-    events.forEach(evt => {
-      const anomalyItems = (evt.anomalies || []).map(a =>
-        `<div class="event-anomaly-item"><span class="severity-badge ${a.severity}">${a.severity}</span> <strong>${a.parameter}</strong>: ${a.message || a.type}</div>`
-      ).join('');
-
-      const paramTags = [...new Set((evt.anomalies || []).map(a => a.parameter))].map(p =>
-        `<span class="event-param-tag">${p}</span>`
-      ).join('');
-
-      html += `
-        <div class="event-card ${evt.severity}">
-          <div class="event-header">
-            <span class="event-id">Event #${evt.id || '-'}</span>
-            <span class="event-time">T+${Number(evt.startTime).toFixed(1)}s - T+${Number(evt.endTime).toFixed(1)}s</span>
-          </div>
-          <div><span class="severity-badge ${evt.severity}">${evt.severity}</span></div>
-          <div class="event-params">${paramTags}</div>
-          <div class="event-details">${anomalyItems || '<em>No details available</em>'}</div>
-        </div>
-      `;
-    });
-    html += '</div>';
-    container.innerHTML = html;
-  }
-
-  function getAnomalyRegions() {
-    const regions = [];
-    events.forEach(evt => {
-      regions.push({
-        start: evt.startTime,
-        end: evt.endTime,
-        severity: evt.severity
-      });
-    });
-    return regions;
-  }
-
-  function getAnomalies() { return anomalies; }
-  function getEvents() { return events; }
-
-  return { loadAnomalies, renderAnomalySummaryBar, renderAnomalyTable, filterAnomalies, viewAnomalyChart, renderEventsList, getAnomalyRegions, getAnomalies, getEvents };
+  return {loadAnomalies,getAnomalies,getEvents,getRegions,renderSummaryBar,renderTable,renderTimeline,viewChart,renderEventsList,
+    set currentFilter(v){currentFilter=v}, get currentFilter(){return currentFilter}};
 })();
+
+/* Global filter function called from HTML */
+function filterAnomalies(sev,btn){
+  document.querySelectorAll('.fpill').forEach(p=>p.classList.remove('active'));
+  btn.classList.add('active');
+  AnomalyModule.currentFilter=sev;
+  AnomalyModule.renderTable(sev);
+  AnomalyModule.renderTimeline('anomaly-timeline-chart',sev);
+}

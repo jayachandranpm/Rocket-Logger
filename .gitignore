@@ -1,0 +1,15 @@
+node_modules/
+.env
+*.db
+*.db-shm
+*.db-wal
+.settings.enc
+*.log
+.DS_Store
+__MACOSX/
+PROJECT/node_modules/
+PROJECT/data/*.db
+PROJECT/data/*.db-shm
+PROJECT/data/*.db-wal
+PROJECT/data/.settings.enc
+PROJECT/data/uploads/

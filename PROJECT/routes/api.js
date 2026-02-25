@@ -9,8 +9,13 @@ const multer = require('multer');
 const CSVParser = require('../services/csvParser');
 const { AnomalyDetector, REDLINE_LIMITS, MISSION_EVENTS } = require('../services/anomalyDetector');
 
+/* Vercel only allows writes to /tmp; fallback to data/uploads locally */
+const uploadDest = process.env.VERCEL
+  ? '/tmp/uploads'
+  : path.join(__dirname, '..', 'data', 'uploads');
+
 const upload = multer({
-  dest: path.join(__dirname, '..', 'data', 'uploads'),
+  dest: uploadDest,
   fileFilter: (_, file, cb) => cb(null, file.originalname.endsWith('.csv') || file.mimetype === 'text/csv'),
   limits: { fileSize: 100 * 1024 * 1024 },
 });
@@ -48,6 +53,7 @@ loadDefaultData();
 router.get('/status', (_, res) => {
   res.json({
     loaded: !!currentData,
+    currentFile: currentFilename,
     filename: currentFilename,
     records: currentData?.length || 0,
     anomalies: currentAnomalies?.length || 0,
@@ -55,7 +61,7 @@ router.get('/status', (_, res) => {
   });
 });
 
-router.post('/upload', upload.single('file'), async (req, res) => {
+router.post('/upload', upload.single('csvFile'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
     currentData = await CSVParser.parseFile(req.file.path);

@@ -1,5 +1,5 @@
 /**
- * Settings Routes  -  API key management with SQLite + AES-256 encryption
+ * Settings Routes  -  API key management with in-memory AES-256-GCM encryption
  */
 
 const express = require('express');
@@ -24,7 +24,7 @@ router.get('/status', (_, res) => {
       hasKey: true,
       keyPreview: '***...***',
       encryption: 'AES-256-GCM',
-      storage: 'SQLite',
+      storage: 'In-Memory (encrypted)',
       ...status
     });
   } else {
@@ -32,7 +32,7 @@ router.get('/status', (_, res) => {
       hasKey: false,
       keyPreview: null,
       encryption: 'AES-256-GCM',
-      storage: 'SQLite',
+      storage: 'In-Memory (encrypted)',
       configured: false
     });
   }
@@ -57,7 +57,7 @@ router.post('/api-key', (req, res) => {
       success: true, 
       keyPreview: preview, 
       encryption: 'AES-256-GCM',
-      storage: 'SQLite'
+      storage: 'In-Memory (encrypted)'
     });
   } catch (e) {
     console.error('  [settings] Save error:', e);

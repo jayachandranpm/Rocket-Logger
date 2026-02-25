@@ -1,167 +1,93 @@
-/* ===================================================
-   chatbot.js  --  AI chatbot UI module
-   =================================================== */
-
+/* =======================================================
+   chatbot.js — Chat Module (ApexCharts version)
+   ======================================================= */
 const ChatModule = (() => {
-  const messagesEl = () => document.getElementById('chat-messages');
-  const inputEl = () => document.getElementById('chat-input');
-  let chartCounter = 0;
+  let chartCounter=0;
 
-  async function sendMessage() {
-    const input = inputEl();
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-
-    addChatMessage('user', text);
-    addTypingIndicator();
-
-    try {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text })
-      });
-      const data = await res.json();
-      removeTypingIndicator();
-
-      if (data.text) {
-        addChatMessage('ai', data.text);
-      }
-      if (data.chartRequest) {
-        renderChatChart(data.chartRequest);
-      }
-    } catch (e) {
-      removeTypingIndicator();
-      addChatMessage('ai', 'Unable to process your request right now. Please try again.');
-      console.error('Chat error:', e);
-    }
+  async function sendMessage(){
+    const input=document.getElementById('chat-input');
+    const msg=input.value.trim(); if(!msg) return;
+    input.value='';
+    addBubble('user',msg);
+    showTyping();
+    try{
+      const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})});
+      const data=await res.json();
+      hideTyping();
+      if(data.error){ addBubble('ai','⚠️ '+data.error); return; }
+      addBubble('ai',data.text||data.response||data.message||'No response received.');
+      if(data.chartRequest) renderChatChart(data.chartRequest);
+    }catch(e){ hideTyping(); addBubble('ai','⚠️ Connection error. Please try again.'); }
   }
 
-  function sendSuggestion(text) {
-    const input = inputEl();
-    input.value = text;
+  function sendSuggestion(text){
+    document.getElementById('chat-input').value=text;
     sendMessage();
   }
 
-  function addChatMessage(role, content) {
-    const container = messagesEl();
-    if (!container) return;
-
-    const div = document.createElement('div');
-    div.className = `chat-message ${role}`;
-
-    const avatar = document.createElement('div');
-    avatar.className = 'msg-avatar';
-    avatar.textContent = role === 'user' ? 'You' : 'AI';
-
-    const msgContent = document.createElement('div');
-    msgContent.className = 'msg-content';
-    const msgText = document.createElement('div');
-    msgText.className = 'msg-text';
-
-    if (role === 'ai' && typeof marked !== 'undefined') {
-      msgText.innerHTML = marked.parse(content);
-    } else {
-      msgText.textContent = content;
-    }
-
-    msgContent.appendChild(msgText);
-    div.appendChild(avatar);
-    div.appendChild(msgContent);
-    container.appendChild(div);
-    container.scrollTop = container.scrollHeight;
+  function addBubble(role, content){
+    const wrap=document.getElementById('chat-messages');
+    const div=document.createElement('div');
+    div.className=`chat-msg ${role}`;
+    const avatar=role==='ai'?'AI':'You';
+    // Parse markdown for AI responses
+    const body = role==='ai' ? (typeof marked!=='undefined'?marked.parse(content):content) : escapeHtml(content);
+    div.innerHTML=`<div class="msg-avatar">${avatar}</div><div class="msg-bubble">${body}</div>`;
+    wrap.appendChild(div);
+    wrap.scrollTop=wrap.scrollHeight;
   }
 
-  function addTypingIndicator() {
-    const container = messagesEl();
-    if (!container) return;
-
-    const existing = container.querySelector('.typing-msg');
-    if (existing) existing.remove();
-
-    const div = document.createElement('div');
-    div.className = 'chat-message ai typing-msg';
-    div.innerHTML = `
-      <div class="msg-avatar">AI</div>
-      <div class="msg-content">
-        <div class="msg-text">
-          <div class="typing-indicator"><span></span><span></span><span></span></div>
-        </div>
-      </div>
-    `;
-    container.appendChild(div);
-    container.scrollTop = container.scrollHeight;
-  }
-
-  function removeTypingIndicator() {
-    const container = messagesEl();
-    if (!container) return;
-    const el = container.querySelector('.typing-msg');
-    if (el) el.remove();
-  }
-
-  function renderChatChart(chartReq) {
-    const container = messagesEl();
-    if (!container || !chartReq) return;
-
-    /* chartReq can be a full chart config OR a {type, params, title, ...} request */
+  function renderChatChart(chartData){
     chartCounter++;
-    const chartId = 'chat-chart-' + chartCounter;
+    const id='chat-chart-'+chartCounter;
+    const wrap=document.getElementById('chat-messages');
+    const box=document.createElement('div');
+    box.className='chat-chart-box';
+    box.innerHTML=`<div id="${id}" class="chart-area"></div>`;
+    wrap.appendChild(box);
+    wrap.scrollTop=wrap.scrollHeight;
 
-    const wrapper = document.createElement('div');
-    wrapper.className = 'chat-chart-area';
-    wrapper.innerHTML = `<div class="chart-container" style="height:260px"><canvas id="${chartId}"></canvas></div>`;
-    container.appendChild(wrapper);
-
-    setTimeout(async () => {
-      try {
-        /* If it's a param-request from the fallback, fetch telemetry and build chart */
-        if (chartReq.params && Array.isArray(chartReq.params)) {
-          const qs = `params=${chartReq.params.join(',')}` +
-            (chartReq.timeRange ? `&startTime=${chartReq.timeRange[0]}&endTime=${chartReq.timeRange[1]}` : '');
-          const res = await fetch(`/api/telemetry?${qs}`);
-          const data = await res.json();
-          if (!data.length) return;
-
-          const labels = data.map(r => Number(r.mission_time_s).toFixed(0));
-          const datasets = chartReq.params.map(p => ({
-            label: p.replace(/_/g, ' '),
-            data: data.map(r => parseFloat(r[p]) || 0)
-          }));
-          ChartModule.createLineChart(chartId, labels, datasets, {
-            xTitle: 'Mission Time (s)',
-            yTitle: chartReq.title || ''
-          });
-        } else if (chartReq.type === 'scatter') {
-          ChartModule.createScatterChart(chartId, chartReq.datasets, chartReq.options || {});
-        } else if (chartReq.type === 'bar') {
-          ChartModule.createBarChart(chartId, chartReq.labels, chartReq.datasets, chartReq.options || {});
-        } else if (chartReq.type === 'doughnut') {
-          ChartModule.createDoughnutChart(chartId, chartReq.labels, chartReq.data, chartReq.colors, chartReq.options || {});
-        } else if (chartReq.labels && chartReq.datasets) {
-          ChartModule.createLineChart(chartId, chartReq.labels, chartReq.datasets, chartReq.options || {});
-        }
-      } catch (e) {
-        console.error('Chat chart error:', e);
+    setTimeout(()=>{
+      if(chartData.type==='line'||chartData.type==='area'){
+        ChartModule.createLineChart(id, chartData.labels||[], chartData.datasets||[], {xTitle:chartData.xTitle||'',yTitle:chartData.yTitle||'',hideLegend:false});
+      } else if(chartData.type==='bar'){
+        ChartModule.createBarChart(id, chartData.labels||[], chartData.datasets||[], {xTitle:chartData.xTitle||'',yTitle:chartData.yTitle||''});
+      } else if(chartData.type==='scatter'){
+        ChartModule.createScatterChart(id, chartData.datasets||[], {xTitle:chartData.xTitle||'',yTitle:chartData.yTitle||''});
+      } else if(chartData.type==='doughnut'||chartData.type==='pie'){
+        ChartModule.createDoughnutChart(id, chartData.labels||[], chartData.data||[], chartData.colors);
       }
-      container.scrollTop = container.scrollHeight;
-    }, 100);
+    },100);
   }
 
-  function resetChat() {
-    const container = messagesEl();
-    if (!container) return;
-    container.innerHTML = '';
-    addChatMessage('ai', 'Chat session cleared. Ask me anything about the SpaceX CRS-16 telemetry data.');
-  }
-
-  function handleInputKeydown(e) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
+  function showTyping(){
+    const wrap=document.getElementById('chat-messages');
+    let el=document.getElementById('typing-bubble');
+    if(!el){
+      el=document.createElement('div');
+      el.id='typing-bubble';
+      el.className='chat-msg ai';
+      el.innerHTML='<div class="msg-avatar">AI</div><div class="msg-bubble"><div class="typing-indicator"><span></span><span></span><span></span></div></div>';
     }
+    wrap.appendChild(el);
+    wrap.scrollTop=wrap.scrollHeight;
+  }
+  function hideTyping(){
+    const el=document.getElementById('typing-bubble');
+    if(el) el.remove();
   }
 
-  return { sendMessage, sendSuggestion, addChatMessage, addTypingIndicator, renderChatChart, resetChat, handleInputKeydown };
+  async function resetChat(){
+    try{ await fetch('/api/chat/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})}); }catch(e){}
+    const wrap=document.getElementById('chat-messages');
+    wrap.innerHTML='<div class="chat-msg ai"><div class="msg-avatar">AI</div><div class="msg-bubble"><p>Chat history cleared. How can I help?</p></div></div>';
+  }
+
+  function escapeHtml(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  return {sendMessage,sendSuggestion,resetChat};
 })();
+
+/* Global helpers called from HTML */
+function sendMessage(){ ChatModule.sendMessage(); }
+function sendSuggestion(t){ ChatModule.sendSuggestion(t); }

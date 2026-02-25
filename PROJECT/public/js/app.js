@@ -1,544 +1,328 @@
-/* ===================================================
-   app.js  --  Main application controller
-   =================================================== */
+/* =======================================================
+   app.js — Main App Controller (ApexCharts / Sky-Blue)
+   ======================================================= */
 
-let telemetryData = [];
-let statsData = {};
-let columnsInfo = [];
-let missionEvents = {};
+/* -------- MISSION EVENTS (from anomalyDetector) -------- */
+const MISSION_EVENTS={throttle_down_start:{time:48,label:'Throttle Down'},maxq:{time:54,label:'Max Q'},throttle_down_end:{time:68,label:'Throttle Up'},meco:{time:145,label:'MECO'},ses1:{time:156,label:'SES-1'}};
 
-/* ---------- INITIALISATION ---------- */
+/* -------- STATE -------- */
+let telemetryData=[], statsData=[], columnsData=[], redlineData=[];
 
-async function initApp() {
-  try {
-    const [statusRes, colsRes, eventsRes] = await Promise.all([
-      fetch('/api/status'),
-      fetch('/api/telemetry/columns'),
-      fetch('/api/mission-events')
+const VIEW_TITLES={
+  dashboard:'Mission Control',telemetry:'Telemetry Explorer',anomalies:'Anomaly Detection',
+  analysis:'Deep Analysis',events:'Anomaly Events',chatbot:'AI Analyst',settings:'Settings'
+};
+
+/* -------- INIT -------- */
+document.addEventListener('DOMContentLoaded',()=>initApp());
+
+async function initApp(){
+  showNotification('Loading telemetry data…','info');
+  try{
+    const [statusRes,telRes,colRes,statsRes,rlRes]=await Promise.all([
+      fetch('/api/status'),fetch('/api/telemetry'),fetch('/api/telemetry/columns'),fetch('/api/stats'),fetch('/api/redlines')
     ]);
-    const status = await statusRes.json();
-    columnsInfo = await colsRes.json();
-    missionEvents = await eventsRes.json();
+    const status=await statusRes.json();
+    telemetryData=await telRes.json();
+    columnsData=await colRes.json();          // [{name,label,unit,isNumeric}]
+    const statsObj=await statsRes.json();      // object keyed by param name
+    statsData=Object.values(statsObj);          // → array
+    const rlObj=await rlRes.json();             // object keyed by param name
+    redlineData=Object.entries(rlObj).map(([k,v])=>({parameter:k,...v})); // → array with {parameter,min,max,unit,label}
 
-    if (!status.loaded) {
-      showNotification('No data loaded yet. Upload a CSV to begin.', 'info');
-      return;
-    }
-
-    document.getElementById('current-file').textContent = status.filename || 'N/A';
-
-    await Promise.all([
-      AnomalyModule.loadAnomalies(),
-      loadTelemetryData(),
-      loadStats()
-    ]);
+    if(status.currentFile) document.getElementById('current-file').textContent=status.currentFile;
+    await AnomalyModule.loadAnomalies();
+    SettingsModule.loadStatus();
 
     renderDashboard();
-    populateParamSelect();
-    updateEngineStatus();
-    updateBadge();
-
-    showNotification('SpaceX CRS-16 telemetry loaded -- ' + status.records + ' records', 'success');
-  } catch (e) {
-    console.error('Init error:', e);
-    showNotification('Failed to connect to the server.', 'error');
+    populateTelemetrySelects();
+    const numericCols=columnsData.filter(c=>c.isNumeric);
+    showNotification(`Loaded ${telemetryData.length} records, ${numericCols.length} parameters`,'success');
+  }catch(e){
+    console.error(e);
+    showNotification('Failed to load data — is the server running?','error');
   }
 }
 
-async function loadTelemetryData() {
-  const res = await fetch('/api/telemetry');
-  telemetryData = await res.json();
+/* -------- VIEW SWITCHING -------- */
+function switchView(name){
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  document.querySelectorAll('.nav-btn[data-view]').forEach(b=>b.classList.remove('active'));
+  const v=document.getElementById('view-'+name); if(v) v.classList.add('active');
+  const b=document.querySelector(`.nav-btn[data-view="${name}"]`); if(b) b.classList.add('active');
+  document.getElementById('page-title').textContent=VIEW_TITLES[name]||name;
+
+  // Render view content on switch
+  if(name==='dashboard') renderDashboard();
+  else if(name==='telemetry') loadTelemetryChart();
+  else if(name==='anomalies') renderAnomaliesView();
+  else if(name==='analysis') renderAnalysisView();
+  else if(name==='events') renderEventsView();
+  else if(name==='settings') SettingsModule.loadStatus();
 }
 
-async function loadStats() {
-  const res = await fetch('/api/stats');
-  statsData = await res.json();
-}
+/* ========================================================
+   DASHBOARD
+   ======================================================== */
+function renderDashboard(){
+  const anomalies=AnomalyModule.getAnomalies();
+  const events=AnomalyModule.getEvents();
+  const T=k=>k.mission_time_s;  // time accessor
+  const duration=telemetryData.length?T(telemetryData[telemetryData.length-1])-T(telemetryData[0]):0;
 
-function updateBadge() {
-  const anomalies = AnomalyModule.getAnomalies();
-  const badge = document.getElementById('anomaly-badge');
-  if (badge) badge.textContent = anomalies.length;
-}
+  // KPIs
+  setKPI('kpi-records',telemetryData.length.toLocaleString());
+  setKPI('kpi-anomalies',anomalies.length);
+  setKPI('kpi-critical',anomalies.filter(a=>a.severity==='CRITICAL').length);
+  setKPI('kpi-events',events.length);
+  setKPI('kpi-duration',Math.round(duration)+'s');
+  setKPI('kpi-params',columnsData.filter(c=>c.isNumeric).length);
 
-/* ---------- VIEW SWITCHING ---------- */
+  // Status indicator
+  const crit=anomalies.filter(a=>a.severity==='CRITICAL').length;
+  const eng=document.getElementById('engine-status');
+  if(crit>0) eng.innerHTML='<span class="status-dot red"></span><span>Critical Anomalies</span>';
+  else if(anomalies.length) eng.innerHTML='<span class="status-dot yellow"></span><span>Anomalies Detected</span>';
+  else eng.innerHTML='<span class="status-dot green"></span><span>System Nominal</span>';
 
-function switchView(view) {
-  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-  document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+  if(!telemetryData.length) return;
+  const ds=downsample(telemetryData,200);
+  const labels=ds.map(d=>String(d.mission_time_s));
+  const ann=buildMissionAnnotations(AnomalyModule.getRegions());
 
-  const el = document.getElementById('view-' + view);
-  if (el) el.classList.add('active');
-
-  const pill = document.querySelector(`.pill[data-view="${view}"]`);
-  if (pill) pill.classList.add('active');
-
-  if (view === 'dashboard') renderDashboard();
-  if (view === 'telemetry') populateParamSelect();
-  if (view === 'anomalies') renderAnomaliesView();
-  if (view === 'analysis') renderAnalysisView();
-  if (view === 'events') renderEventsView();
-  if (view === 'settings') SettingsModule.loadStatus();
-}
-
-/* ---------- DASHBOARD ---------- */
-
-function renderDashboard() {
-  const anomalies = AnomalyModule.getAnomalies();
-  const events = AnomalyModule.getEvents();
-
-  /* KPIs */
-  document.getElementById('kpi-records').textContent = telemetryData.length || '--';
-  document.getElementById('kpi-anomalies').textContent = anomalies.length;
-  document.getElementById('kpi-critical').textContent = anomalies.filter(a => a.severity === 'CRITICAL').length;
-  document.getElementById('kpi-events').textContent = events.length;
-
-  if (telemetryData.length > 0) {
-    const last = telemetryData[telemetryData.length - 1];
-    document.getElementById('kpi-duration').textContent = Number(last.mission_time_s).toFixed(0);
+  // Velocity
+  if(ds[0].velocity_ms!==undefined){
+    ChartModule.createLineChart('dash-velocity-chart',labels,[{label:'Velocity',data:ds.map(d=>d.velocity_ms),color:'#0ea5e9'}],{xTitle:'Mission Time (s)',yTitle:'m/s',annotations:ann});
   }
-  document.getElementById('kpi-params').textContent = columnsInfo.filter(c => c.isNumeric).length;
-
-  /* Dashboard charts */
-  if (telemetryData.length > 0) {
-    const labels = telemetryData.map(r => Number(r.mission_time_s).toFixed(0));
-    const regions = AnomalyModule.getAnomalyRegions();
-    const annotations = ChartModule.buildAnnotations(regions);
-
-    /* Add mission event lines */
-    if (missionEvents) {
-      const eventColors = { maxq: '#f59e0b', meco: '#ef4444', ses1: '#10b981', throttle_down_start: '#8b5cf6', throttle_down_end: '#8b5cf6' };
-      const eventLabels = { maxq: 'Max Q', meco: 'MECO', ses1: 'SES-1', throttle_down_start: 'Throttle Down', throttle_down_end: 'Throttle Up' };
-      for (const [key, time] of Object.entries(missionEvents)) {
-        annotations['event_' + key] = {
-          type: 'line',
-          xMin: String(time),
-          xMax: String(time),
-          borderColor: eventColors[key] || '#94a3b8',
-          borderWidth: 1,
-          borderDash: [4, 4],
-          label: {
-            display: true,
-            content: eventLabels[key] || key,
-            position: 'start',
-            backgroundColor: (eventColors[key] || '#94a3b8') + '33',
-            color: eventColors[key] || '#94a3b8',
-            font: { size: 9 }
-          }
-        };
-      }
-    }
-
-    ChartModule.createLineChart('dash-velocity-chart', labels,
-      [{ label: 'Velocity', data: telemetryData.map(r => r.velocity_ms), color: '#3b82f6' }],
-      { xTitle: 'Mission Time (s)', yTitle: 'Velocity (m/s)', annotations }
-    );
-
-    ChartModule.createLineChart('dash-altitude-chart', labels,
-      [{ label: 'Altitude', data: telemetryData.map(r => r.altitude_km), color: '#06b6d4' }],
-      { xTitle: 'Mission Time (s)', yTitle: 'Altitude (km)', annotations }
-    );
-
-    ChartModule.createLineChart('dash-q-chart', labels,
-      [{ label: 'Dynamic Pressure', data: telemetryData.map(r => r.dynamic_pressure_pa), color: '#f59e0b' }],
-      { xTitle: 'Mission Time (s)', yTitle: 'Dynamic Pressure (Pa)', annotations }
-    );
+  // Altitude
+  if(ds[0].altitude_km!==undefined){
+    ChartModule.createLineChart('dash-altitude-chart',labels,[{label:'Altitude',data:ds.map(d=>d.altitude_km),color:'#8b5cf6'}],{xTitle:'Mission Time (s)',yTitle:'km',annotations:ann});
+  }
+  // Dynamic Pressure
+  if(ds[0].dynamic_pressure_pa!==undefined){
+    ChartModule.createLineChart('dash-q-chart',labels,[{label:'Q',data:ds.map(d=>d.dynamic_pressure_pa),color:'#f59e0b'}],{xTitle:'Mission Time (s)',yTitle:'Pa',annotations:ann});
   }
 
-  /* Anomaly distribution doughnut */
-  const critCount = anomalies.filter(a => a.severity === 'CRITICAL').length;
-  const warnCount = anomalies.filter(a => a.severity === 'WARNING').length;
-  const cautCount = anomalies.filter(a => a.severity === 'CAUTION').length;
-  ChartModule.createDoughnutChart('dash-anomaly-chart',
-    ['Critical', 'Warning', 'Caution'],
-    [critCount, warnCount, cautCount],
-    ['#ef4444', '#f59e0b', '#3b82f6']
-  );
+  // Anomaly donut
+  const sevCounts={CRITICAL:0,WARNING:0,CAUTION:0};
+  anomalies.forEach(a=>{ if(sevCounts[a.severity]!==undefined) sevCounts[a.severity]++; });
+  const sevLabels=Object.keys(sevCounts), sevData=Object.values(sevCounts);
+  ChartModule.createDoughnutChart('dash-anomaly-chart',sevLabels,sevData,['#ef4444','#f59e0b','#0ea5e9']);
 
-  /* Recent events list */
-  const evtList = document.getElementById('dash-events-list');
-  if (evtList && events.length) {
-    const top3 = events.slice(0, 3);
-    evtList.innerHTML = top3.map(evt => `
-      <div class="event-card ${evt.severity}">
-        <div class="event-header">
-          <span class="event-id">Event #${evt.id || '-'}</span>
-          <span><span class="severity-badge ${evt.severity}">${evt.severity}</span></span>
-          <span class="event-time">T+${Number(evt.startTime).toFixed(1)}s - T+${Number(evt.endTime).toFixed(1)}s</span>
-        </div>
-        <div class="event-params">${[...new Set((evt.anomalies || []).map(a => a.parameter))].map(p => `<span class="event-param-tag">${p}</span>`).join('')}</div>
-      </div>
-    `).join('');
-  } else if (evtList) {
-    evtList.innerHTML = '<p style="color:var(--text-muted);padding:16px">No anomaly events detected.</p>';
-  }
+  // Recent events
+  renderDashEvents();
 }
 
-/* ---------- TELEMETRY ---------- */
+function renderDashEvents(){
+  const evts=AnomalyModule.getEvents().slice(0,5);
+  const el=document.getElementById('dash-events-list'); if(!el) return;
+  if(!evts.length){ el.innerHTML='<p style="color:#94a3b8;padding:12px">No events yet.</p>'; return; }
+  el.innerHTML=evts.map(ev=>`<div class="event-card ${ev.severity}">
+    <div class="event-header"><span class="event-id">${ev.id} <span class="severity-badge ${ev.severity}">${ev.severity}</span></span>
+    <span class="event-time">T+${ev.startTime}s – T+${ev.endTime}s</span></div>
+    <div style="font-size:12px;color:#64748b;margin-top:4px">${ev.count||ev.anomalies.length} anomalies — ${(ev.anomalyTypes||[...new Set(ev.anomalies.map(a=>a.type))]).join(', ')}</div>
+  </div>`).join('');
+}
 
-function populateParamSelect() {
-  const sel = document.getElementById('telemetry-param-select');
-  if (!sel || !columnsInfo.length) return;
-  sel.innerHTML = '';
-  const numericCols = columnsInfo.filter(c => c.isNumeric && c.name !== 'mission_time_s');
-  numericCols.forEach(col => {
-    const opt = document.createElement('option');
-    opt.value = col.name;
-    opt.textContent = col.label + (col.unit ? ` (${col.unit})` : '');
+/* ========================================================
+   TELEMETRY
+   ======================================================== */
+function populateTelemetrySelects(){
+  const sel=document.getElementById('telemetry-param-select'); if(!sel) return;
+  sel.innerHTML='';
+  const numericCols=columnsData.filter(c=>c.isNumeric&&c.name!=='mission_time_s');
+  numericCols.forEach(c=>{
+    const opt=document.createElement('option');
+    opt.value=c.name; opt.textContent=c.label||c.name;
+    if(c.name==='velocity_ms'||c.name==='altitude_km') opt.selected=true;
     sel.appendChild(opt);
   });
-  /* Default select first 3 */
-  for (let i = 0; i < Math.min(3, sel.options.length); i++) sel.options[i].selected = true;
+  sel.size=Math.min(numericCols.length,6);
 
-  renderParamCards(numericCols);
-}
-
-function getSelectedParams() {
-  const sel = document.getElementById('telemetry-param-select');
-  return Array.from(sel?.selectedOptions || []).map(o => o.value);
-}
-
-function getTimeRange() {
-  const s = parseFloat(document.getElementById('time-start')?.value) || 0;
-  const e = parseFloat(document.getElementById('time-end')?.value) || 528;
-  return { start: Math.min(s, e), end: Math.max(s, e) };
-}
-
-function updateTimeRange() {
-  const { start, end } = getTimeRange();
-  const label = document.getElementById('time-range-label');
-  if (label) label.textContent = `${start}s - ${end}s`;
-}
-
-async function loadTelemetryChart() {
-  const params = getSelectedParams();
-  if (!params.length) { showNotification('Select at least one parameter.', 'info'); return; }
-  const { start, end } = getTimeRange();
-
-  try {
-    const res = await fetch(`/api/telemetry?params=${params.join(',')}&startTime=${start}&endTime=${end}`);
-    const data = await res.json();
-    if (!data.length) return;
-
-    const labels = data.map(r => Number(r.mission_time_s).toFixed(1));
-    const datasets = params.map(p => ({
-      label: (columnsInfo.find(c => c.name === p)?.label || p),
-      data: data.map(r => parseFloat(r[p]) || 0)
-    }));
-
-    const regions = AnomalyModule.getAnomalyRegions();
-    const annotations = ChartModule.buildAnnotations(regions);
-
-    if (params.length === 2) {
-      ChartModule.createLineChart('telemetry-main-chart', labels, datasets, {
-        xTitle: 'Mission Time (s)',
-        yTitle: datasets[0].label,
-        y1: true,
-        y1Title: datasets[1].label,
-        annotations
-      });
-    } else {
-      ChartModule.createLineChart('telemetry-main-chart', labels, datasets, {
-        xTitle: 'Mission Time (s)',
-        annotations
-      });
-    }
-  } catch (e) {
-    showNotification('Failed to load telemetry data.', 'error');
+  // Update time range sliders
+  if(telemetryData.length){
+    const maxT=telemetryData[telemetryData.length-1].mission_time_s;
+    document.getElementById('time-start').max=maxT;
+    document.getElementById('time-end').max=maxT;
+    document.getElementById('time-end').value=maxT;
+    updateTimeRange();
   }
 }
 
-function plotAllParams() {
-  const keyParams = ['velocity_ms', 'altitude_km', 'acceleration_ms2', 'dynamic_pressure_pa'];
-  const sel = document.getElementById('telemetry-param-select');
-  if (sel) {
-    Array.from(sel.options).forEach(o => { o.selected = keyParams.includes(o.value); });
-  }
+function updateTimeRange(){
+  const s=parseInt(document.getElementById('time-start').value);
+  const e=parseInt(document.getElementById('time-end').value);
+  document.getElementById('time-range-label').textContent=`${s}s – ${e}s`;
+}
+
+function loadTelemetryChart(){
+  const sel=document.getElementById('telemetry-param-select'); if(!sel) return;
+  const params=Array.from(sel.selectedOptions).map(o=>o.value);
+  if(!params.length) return;
+  const s=parseInt(document.getElementById('time-start').value);
+  const e=parseInt(document.getElementById('time-end').value);
+  const filtered=telemetryData.filter(d=>d.mission_time_s>=s&&d.mission_time_s<=e);
+  const ds=downsample(filtered,300);
+  const labels=ds.map(d=>String(d.mission_time_s));
+  const ann=buildMissionAnnotations(AnomalyModule.getRegions());
+
+  const colMap=Object.fromEntries(columnsData.map(c=>[c.name,c.label||c.name]));
+  const datasets=params.map((p,i)=>({label:colMap[p]||p,data:ds.map(d=>d[p]),color:ChartModule.COLORS[i%ChartModule.COLORS.length]}));
+  ChartModule.createLineChart('telemetry-main-chart',labels,datasets,{xTitle:'Mission Time (s)',yTitle:params.map(p=>colMap[p]||p).join(', '),annotations:ann});
+
+  renderParamCards(params);
+}
+
+function plotAllParams(){
+  const keyParams=['velocity_ms','altitude_km','acceleration_ms2','dynamic_pressure_pa','mach_number','angle_deg'];
+  const sel=document.getElementById('telemetry-param-select');
+  Array.from(sel.options).forEach(o=>{ o.selected=keyParams.includes(o.value); });
   loadTelemetryChart();
 }
 
-function renderParamCards(cols) {
-  const container = document.getElementById('param-cards');
-  if (!container) return;
-  const numericCols = cols || columnsInfo.filter(c => c.isNumeric && c.name !== 'mission_time_s');
-
-  container.innerHTML = numericCols.map(col => {
-    const s = statsData[col.name];
-    if (!s) return '';
-    return `
-      <div class="param-card" onclick="selectParam('${col.name}')">
-        <div class="param-name">${col.label} ${col.unit ? '(' + col.unit + ')' : ''}</div>
-        <div class="param-stats">
-          <span>Min:</span><strong>${Number(s.min).toFixed(2)}</strong>
-          <span>Max:</span><strong>${Number(s.max).toFixed(2)}</strong>
-          <span>Mean:</span><strong>${Number(s.mean).toFixed(2)}</strong>
-          <span>Std:</span><strong>${Number(s.stdDev).toFixed(2)}</strong>
-        </div>
-      </div>`;
+function renderParamCards(highlight){
+  const el=document.getElementById('param-cards'); if(!el) return;
+  const colMap=Object.fromEntries(columnsData.map(c=>[c.name,c.label||c.name]));
+  el.innerHTML=statsData.map(s=>{
+    const hl=highlight&&highlight.includes(s.parameter)?'border:2px solid #0ea5e9':'';
+    return `<div class="param-card" style="${hl}" onclick="selectParam('${s.parameter}')">
+      <div class="pname">${colMap[s.parameter]||s.parameter}</div>
+      <div class="pstats">
+        <span>Min</span><strong>${fmt(s.min)}</strong>
+        <span>Max</span><strong>${fmt(s.max)}</strong>
+        <span>Mean</span><strong>${fmt(s.mean)}</strong>
+        <span>Std</span><strong>${fmt(s.std)}</strong>
+      </div>
+    </div>`;
   }).join('');
 }
 
-function selectParam(name) {
-  const sel = document.getElementById('telemetry-param-select');
-  if (!sel) return;
-  Array.from(sel.options).forEach(o => { o.selected = (o.value === name); });
+function selectParam(p){
+  const sel=document.getElementById('telemetry-param-select');
+  Array.from(sel.options).forEach(o=>{ o.selected=(o.value===p); });
   loadTelemetryChart();
 }
 
-/* ---------- ANOMALIES VIEW ---------- */
+/* ========================================================
+   ANOMALIES VIEW
+   ======================================================== */
+function renderAnomaliesView(){
+  AnomalyModule.renderSummaryBar('anomaly-summary-bar');
+  AnomalyModule.renderTimeline('anomaly-timeline-chart',AnomalyModule.currentFilter);
+  AnomalyModule.renderTable(AnomalyModule.currentFilter);
+}
 
-function renderAnomaliesView() {
-  const anomalies = AnomalyModule.getAnomalies();
+/* ========================================================
+   ANALYSIS VIEW
+   ======================================================== */
+function renderAnalysisView(){
+  if(!telemetryData.length) return;
+  const ds=downsample(telemetryData,250);
+  const labels=ds.map(d=>String(d.mission_time_s));
+  const ann=buildMissionAnnotations(AnomalyModule.getRegions());
 
-  /* Summary bar */
-  const summaryBar = document.getElementById('anomaly-summary-bar');
-  if (summaryBar) {
-    const total = anomalies.length;
-    const crit = anomalies.filter(a => a.severity === 'CRITICAL').length;
-    const warn = anomalies.filter(a => a.severity === 'WARNING').length;
-    const caut = anomalies.filter(a => a.severity === 'CAUTION').length;
-
-    summaryBar.innerHTML = `
-      <div class="summary-card"><div class="icon" style="color:var(--accent-cyan)">#</div><div class="info"><h4>${total}</h4><span>Total</span></div></div>
-      <div class="summary-card"><div class="icon" style="color:var(--accent-red)">!</div><div class="info"><h4>${crit}</h4><span>Critical</span></div></div>
-      <div class="summary-card"><div class="icon" style="color:var(--accent-yellow)">W</div><div class="info"><h4>${warn}</h4><span>Warning</span></div></div>
-      <div class="summary-card"><div class="icon" style="color:var(--accent-blue)">C</div><div class="info"><h4>${caut}</h4><span>Caution</span></div></div>
-    `;
+  // Scatter: Velocity vs Altitude
+  if(ds[0].velocity_ms!==undefined&&ds[0].altitude_km!==undefined){
+    ChartModule.createScatterChart('analysis-scatter-chart',[{label:'Velocity vs Altitude',data:ds.map(d=>({x:d.velocity_ms,y:d.altitude_km})),color:'#0ea5e9',pointRadius:2.5}],{xTitle:'Velocity (m/s)',yTitle:'Altitude (km)'});
+  }
+  // Acceleration
+  if(ds[0].acceleration_ms2!==undefined){
+    ChartModule.createLineChart('analysis-accel-chart',labels,[{label:'Acceleration',data:ds.map(d=>d.acceleration_ms2),color:'#ef4444'}],{xTitle:'Mission Time (s)',yTitle:'m/s²',annotations:ann});
+  }
+  // Mach + Q
+  if(ds[0].mach_number!==undefined&&ds[0].dynamic_pressure_pa!==undefined){
+    ChartModule.createLineChart('analysis-mach-chart',labels,[
+      {label:'Mach',data:ds.map(d=>d.mach_number),color:'#8b5cf6'},
+      {label:'Q (Pa)',data:ds.map(d=>d.dynamic_pressure_pa),color:'#f59e0b'}
+    ],{xTitle:'Mission Time (s)',yTitle:'Mach',y1:true,y1Title:'Pa',annotations:ann});
+  }
+  // Angle
+  if(ds[0].angle_deg!==undefined){
+    ChartModule.createLineChart('analysis-angle-chart',labels,[{label:'Flight Angle',data:ds.map(d=>d.angle_deg),color:'#14b8a6'}],{xTitle:'Mission Time (s)',yTitle:'degrees',annotations:ann});
   }
 
-  /* Timeline chart */
-  renderAnomalyTimeline(anomalies);
-
-  /* Table */
-  renderAnomalyTableBody(anomalies);
-}
-
-function renderAnomalyTimeline(anomalies) {
-  if (!anomalies.length || !telemetryData.length) return;
-
-  const labels = telemetryData.map(r => Number(r.mission_time_s).toFixed(0));
-  const critData = labels.map(() => 0);
-  const warnData = labels.map(() => 0);
-  const cautData = labels.map(() => 0);
-
-  anomalies.forEach(a => {
-    const idx = labels.findIndex(t => Math.abs(Number(t) - a.time) < 1);
-    if (idx >= 0) {
-      if (a.severity === 'CRITICAL') critData[idx]++;
-      else if (a.severity === 'WARNING') warnData[idx]++;
-      else cautData[idx]++;
-    }
-  });
-
-  ChartModule.createBarChart('anomaly-timeline-chart', labels, [
-    { label: 'Critical', data: critData, color: '#ef4444' },
-    { label: 'Warning', data: warnData, color: '#f59e0b' },
-    { label: 'Caution', data: cautData, color: '#3b82f6' }
-  ], { stacked: true, xTitle: 'Mission Time (s)', yTitle: 'Count' });
-}
-
-function renderAnomalyTableBody(anomalies, filter) {
-  const tbody = document.getElementById('anomaly-table-body');
-  if (!tbody) return;
-  const list = filter && filter !== 'all' ? anomalies.filter(a => a.severity === filter) : anomalies;
-
-  if (!list.length) {
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px">No anomalies match this filter.</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = list.map(a => `
-    <tr>
-      <td><span class="severity-badge ${a.severity}">${a.severity}</span></td>
-      <td>${a.type || '-'}</td>
-      <td>${a.parameter || '-'}</td>
-      <td style="font-family:'JetBrains Mono',monospace">${typeof a.value === 'number' ? a.value.toFixed(4) : a.value || '-'}</td>
-      <td style="font-family:'JetBrains Mono',monospace">T+${Number(a.time).toFixed(1)}s</td>
-      <td style="max-width:260px;font-size:12px;color:var(--text-secondary)">${a.message || '-'}</td>
-      <td><button class="btn-view-chart" onclick="AnomalyModule.viewAnomalyChart('${a.parameter}',${a.time})">View</button></td>
-    </tr>
-  `).join('');
-}
-
-function filterAnomalies(filter, btn) {
-  /* Update pills */
-  document.querySelectorAll('#view-anomalies .filter-pill').forEach(p => p.classList.remove('active'));
-  if (btn) btn.classList.add('active');
-
-  const anomalies = AnomalyModule.getAnomalies();
-  renderAnomalyTableBody(anomalies, filter);
-}
-
-/* ---------- ANALYSIS VIEW ---------- */
-
-function renderAnalysisView() {
-  if (!telemetryData.length) return;
-
-  const labels = telemetryData.map(r => Number(r.mission_time_s).toFixed(0));
-  const regions = AnomalyModule.getAnomalyRegions();
-  const ann = ChartModule.buildAnnotations(regions);
-
-  /* Scatter: velocity vs altitude */
-  const scatterData = telemetryData.map(r => ({ x: parseFloat(r.velocity_ms) || 0, y: parseFloat(r.altitude_km) || 0 }));
-  ChartModule.createScatterChart('analysis-scatter-chart',
-    [{ label: 'Velocity vs Altitude', data: scatterData, color: '#06b6d4', pointRadius: 2 }],
-    { xTitle: 'Velocity (m/s)', yTitle: 'Altitude (km)' }
-  );
-
-  /* Acceleration profile */
-  ChartModule.createLineChart('analysis-accel-chart', labels,
-    [{ label: 'Acceleration', data: telemetryData.map(r => r.acceleration_ms2), color: '#ef4444' }],
-    { xTitle: 'Mission Time (s)', yTitle: 'Acceleration (m/s2)', annotations: ann }
-  );
-
-  /* Mach & Q */
-  ChartModule.createLineChart('analysis-mach-chart', labels, [
-    { label: 'Mach Number', data: telemetryData.map(r => r.mach_number), color: '#8b5cf6' },
-    { label: 'Dynamic Pressure (Pa)', data: telemetryData.map(r => r.dynamic_pressure_pa), color: '#f59e0b', yAxisID: 'y1' }
-  ], { xTitle: 'Mission Time (s)', yTitle: 'Mach', y1: true, y1Title: 'Q (Pa)', annotations: ann });
-
-  /* Flight angle */
-  ChartModule.createLineChart('analysis-angle-chart', labels,
-    [{ label: 'Flight Angle', data: telemetryData.map(r => r.angle_deg), color: '#10b981' }],
-    { xTitle: 'Mission Time (s)', yTitle: 'Angle (deg)', annotations: ann }
-  );
-
-  /* Stats table */
+  // Stats table
   renderStatsTable();
 }
 
-function renderStatsTable() {
-  const tbody = document.getElementById('stats-table-body');
-  if (!tbody || !Object.keys(statsData).length) return;
-
-  tbody.innerHTML = Object.entries(statsData).map(([param, s]) => {
-    const col = columnsInfo.find(c => c.name === param);
-    const label = col?.label || param;
-    let status = 'OK', statusClass = 'status-ok';
-
+function renderStatsTable(){
+  const tb=document.getElementById('stats-table-body'); if(!tb) return;
+  const colMap=Object.fromEntries(columnsData.map(c=>[c.name,c.label||c.name]));
+  tb.innerHTML=statsData.map(s=>{
+    const rl=redlineData.find(r=>r.parameter===s.parameter);
+    const exceedsLow=rl&&s.min<rl.min;
+    const exceedsHigh=rl&&s.max>rl.max;
+    const status=exceedsLow||exceedsHigh?'EXCEEDED':'OK';
     return `<tr>
-      <td style="font-weight:600">${label}</td>
-      <td style="font-family:'JetBrains Mono',monospace">${Number(s.min).toFixed(4)}</td>
-      <td style="font-family:'JetBrains Mono',monospace">${Number(s.max).toFixed(4)}</td>
-      <td style="font-family:'JetBrains Mono',monospace">${Number(s.mean).toFixed(4)}</td>
-      <td style="font-family:'JetBrains Mono',monospace">${Number(s.stdDev).toFixed(4)}</td>
-      <td style="font-family:'JetBrains Mono',monospace">${s.median !== undefined ? Number(s.median).toFixed(4) : '-'}</td>
-      <td>-</td>
-      <td>-</td>
-      <td class="${statusClass}">${status}</td>
+      <td style="font-weight:600">${colMap[s.parameter]||s.parameter}</td>
+      <td class="mono">${fmt(s.min)}</td><td class="mono">${fmt(s.max)}</td><td class="mono">${fmt(s.mean)}</td><td class="mono">${fmt(s.std)}</td><td class="mono">${fmt(s.median)}</td>
+      <td class="mono">${rl?fmt(rl.min):'–'}</td><td class="mono">${rl?fmt(rl.max):'–'}</td>
+      <td><span class="${status==='OK'?'status-ok':'status-crit'}">${status}</span></td>
     </tr>`;
   }).join('');
-
-  /* Fetch redlines and update status column */
-  loadRedlinesForStats();
 }
 
-async function loadRedlinesForStats() {
-  try {
-    const res = await fetch('/api/redlines');
-    const redlines = await res.json();
-    const tbody = document.getElementById('stats-table-body');
-    if (!tbody) return;
-
-    const rows = tbody.querySelectorAll('tr');
-    const paramNames = Object.keys(statsData);
-    rows.forEach((row, i) => {
-      const param = paramNames[i];
-      const rl = redlines[param];
-      const s = statsData[param];
-      if (!rl || !s) return;
-
-      const cells = row.querySelectorAll('td');
-      cells[6].textContent = rl.min !== undefined ? rl.min : '-';
-      cells[7].textContent = rl.max !== undefined ? rl.max : '-';
-
-      let status = 'OK', cls = 'status-ok';
-      if (s.max > rl.max || s.min < rl.min) { status = 'EXCEEDED'; cls = 'status-crit'; }
-      else if (s.max > rl.max * 0.9 || s.min < rl.min * 1.1) { status = 'NEAR LIMIT'; cls = 'status-warn'; }
-
-      cells[8].textContent = status;
-      cells[8].className = cls;
-    });
-  } catch (e) { /* redlines unavailable */ }
+/* ========================================================
+   EVENTS VIEW
+   ======================================================== */
+function renderEventsView(){
+  AnomalyModule.renderEventsList('events-container');
 }
 
-/* ---------- EVENTS VIEW ---------- */
-
-function renderEventsView() {
-  const container = document.getElementById('events-container');
-  if (!container) return;
-  AnomalyModule.renderEventsList(container);
+/* ========================================================
+   FILE UPLOAD
+   ======================================================== */
+async function uploadCSV(input){
+  const file=input.files[0]; if(!file) return;
+  showNotification('Uploading '+file.name+'…','info');
+  const fd=new FormData(); fd.append('csvFile',file);
+  try{
+    const res=await fetch('/api/upload',{method:'POST',body:fd});
+    const data=await res.json();
+    if(data.success){
+      showNotification(`Loaded ${data.records||data.recordCount||'?'} records from ${data.filename}`,'success');
+      document.getElementById('current-file').textContent=data.filename;
+      // Reload everything
+      const [telRes,colRes,sRes,rlRes]=await Promise.all([
+        fetch('/api/telemetry'),fetch('/api/telemetry/columns'),fetch('/api/stats'),fetch('/api/redlines')
+      ]);
+      telemetryData=await telRes.json(); columnsData=await colRes.json();
+      const sObj=await sRes.json(); statsData=Object.values(sObj);
+      const rObj=await rlRes.json(); redlineData=Object.entries(rObj).map(([k,v])=>({parameter:k,...v}));
+      await AnomalyModule.loadAnomalies();
+      populateTelemetrySelects();
+      renderDashboard();
+    } else {
+      showNotification(data.error||'Upload failed','error');
+    }
+  }catch(e){ showNotification('Upload failed','error'); }
+  input.value='';
 }
 
-/* ---------- UPLOAD ---------- */
-
-async function uploadCSV(input) {
-  const file = input.files?.[0];
-  if (!file) return;
-
-  const formData = new FormData();
-  formData.append('file', file);
-
-  try {
-    showNotification('Uploading ' + file.name + '...', 'info');
-    const res = await fetch('/api/upload', { method: 'POST', body: formData });
-    const data = await res.json();
-    if (data.error) { showNotification('Upload failed: ' + data.error, 'error'); return; }
-
-    showNotification('Loaded ' + data.records + ' records from ' + data.filename, 'success');
-    document.getElementById('current-file').textContent = data.filename;
-
-    /* Reload everything */
-    await Promise.all([
-      AnomalyModule.loadAnomalies(),
-      loadTelemetryData(),
-      loadStats()
-    ]);
-    const colsRes = await fetch('/api/telemetry/columns');
-    columnsInfo = await colsRes.json();
-
-    renderDashboard();
-    updateBadge();
-    updateEngineStatus();
-  } catch (e) {
-    showNotification('Upload failed.', 'error');
+/* ========================================================
+   HELPERS
+   ======================================================== */
+function buildMissionAnnotations(regions){
+  const ann=ChartModule.buildAnnotations(regions);
+  for(const [key,ev] of Object.entries(MISSION_EVENTS)){
+    ann['event_'+key]={type:'line',xMin:String(ev.time),xMax:String(ev.time),borderColor:'#64748b',borderDash:[5,3],label:{content:ev.label,color:'#fff',backgroundColor:'#64748b'}};
   }
-  input.value = '';
+  return ann;
 }
 
-/* ---------- ENGINE STATUS ---------- */
-
-function updateEngineStatus() {
-  const el = document.getElementById('engine-status');
-  if (!el) return;
-  const anomalies = AnomalyModule.getAnomalies();
-  const crit = anomalies.filter(a => a.severity === 'CRITICAL').length;
-
-  if (crit > 0) {
-    el.innerHTML = '<span class="status-dot red"></span><span>Anomalies Detected (' + crit + ' critical)</span>';
-  } else if (anomalies.length > 0) {
-    el.innerHTML = '<span class="status-dot yellow"></span><span>Warnings Present (' + anomalies.length + ')</span>';
-  } else {
-    el.innerHTML = '<span class="status-dot green"></span><span>System Nominal</span>';
-  }
+function downsample(data,max){
+  if(data.length<=max) return data;
+  const step=Math.ceil(data.length/max);
+  return data.filter((_,i)=>i%step===0);
 }
 
-/* ---------- CHATBOT BRIDGES ---------- */
+function setKPI(id,val){ const el=document.getElementById(id); if(el) el.textContent=val; }
+function fmt(v){ return typeof v==='number'?v.toLocaleString(undefined,{maximumFractionDigits:2}):v; }
 
-function sendMessage() { ChatModule.sendMessage(); }
-function sendSuggestion(text) { ChatModule.sendSuggestion(text); }
-function resetChat() { ChatModule.resetChat(); }
-
-/* ---------- NOTIFICATIONS ---------- */
-
-function showNotification(msg, type = 'info') {
-  const n = document.createElement('div');
-  n.className = 'notification ' + type;
-  n.textContent = msg;
-  document.body.appendChild(n);
-  setTimeout(() => { n.style.opacity = '0'; n.style.transform = 'translateX(100%)'; setTimeout(() => n.remove(), 300); }, 4000);
+function showNotification(msg,type){
+  const el=document.createElement('div');
+  el.className='notification '+type;
+  el.textContent=msg;
+  document.body.appendChild(el);
+  setTimeout(()=>{el.style.opacity='0';el.style.transition='opacity .3s';setTimeout(()=>el.remove(),300);},3500);
 }
-
-/* ---------- START ---------- */
-
-document.addEventListener('DOMContentLoaded', initApp);

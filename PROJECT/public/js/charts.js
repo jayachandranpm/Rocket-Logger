@@ -1,246 +1,145 @@
-/* ===================================================
-   charts.js  --  Chart.js wrapper module
-   =================================================== */
-
+/* =======================================================
+   charts.js — ApexCharts wrapper (sky-blue theme)
+   ======================================================= */
 const ChartModule = (() => {
   const instances = {};
+  const COLORS = ['#0ea5e9','#06b6d4','#14b8a6','#f59e0b','#ef4444','#8b5cf6','#f97316','#ec4899','#6366f1','#84cc16','#e11d48','#0284c7'];
+  const font = "'DM Sans', system-ui, sans-serif";
 
-  const COLORS = [
-    '#3b82f6', '#06b6d4', '#10b981', '#f59e0b',
-    '#ef4444', '#8b5cf6', '#f97316', '#ec4899',
-    '#14b8a6', '#6366f1', '#84cc16', '#e11d48'
-  ];
+  function destroyChart(id){ if(instances[id]){ try{instances[id].destroy()}catch(e){} delete instances[id]; } }
+  function getColor(i){ return COLORS[i % COLORS.length]; }
 
-  const gridColor = 'rgba(255,255,255,0.04)';
-  const tickColor = '#64748b';
-  const fontFamily = "'Inter', sans-serif";
-
-  const baseOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    animation: { duration: 600, easing: 'easeOutQuart' },
-    plugins: {
-      legend: {
-        display: true,
-        position: 'top',
-        labels: { color: tickColor, font: { family: fontFamily, size: 11 }, boxWidth: 12, padding: 16, usePointStyle: true }
-      },
-      tooltip: {
-        backgroundColor: '#1a2235',
-        titleColor: '#e2e8f0',
-        bodyColor: '#94a3b8',
-        borderColor: '#1e293b',
-        borderWidth: 1,
-        cornerRadius: 8,
-        padding: 12,
-        titleFont: { family: fontFamily, weight: '600' },
-        bodyFont: { family: fontFamily }
+  /* Convert annotation objects (Chart.js style) → ApexCharts xaxis annotations */
+  function toApexAnnotations(annotations){
+    if(!annotations) return [];
+    const out = [];
+    for(const [,a] of Object.entries(annotations)){
+      if(a.type==='box'){
+        out.push({ x:parseFloat(a.xMin), x2:parseFloat(a.xMax),
+          fillColor: a.backgroundColor||'rgba(14,165,233,.08)', opacity:1, borderColor:'transparent' });
+      } else if(a.type==='line'){
+        out.push({ x:parseFloat(a.xMin), borderColor:a.borderColor||'#94a3b8',
+          strokeDashArray: a.borderDash?a.borderDash[0]:0,
+          label: a.label?{ text:a.label.content||'', orientation:'horizontal',
+            style:{color:'#fff',background:a.borderColor||'#64748b',fontSize:'10px',padding:{left:4,right:4,top:2,bottom:2}}}:undefined
+        });
       }
-    },
-    scales: {
-      x: { grid: { color: gridColor }, ticks: { color: tickColor, font: { family: fontFamily, size: 11 }, maxTicksLimit: 15 } },
-      y: { grid: { color: gridColor }, ticks: { color: tickColor, font: { family: fontFamily, size: 11 } } }
     }
-  };
-
-  function destroyChart(id) {
-    if (instances[id]) {
-      instances[id].destroy();
-      delete instances[id];
-    }
+    return out;
   }
 
-  function getColor(i) { return COLORS[i % COLORS.length]; }
+  /* ---- LINE / AREA CHART ---- */
+  function createLineChart(containerId, labels, datasets, options={}){
+    destroyChart(containerId);
+    const el=document.getElementById(containerId); if(!el) return null; el.innerHTML='';
 
-  function createLineChart(canvasId, labels, datasets, options = {}) {
-    destroyChart(canvasId);
-    const el = document.getElementById(canvasId);
-    if (!el) return null;
-    const ctx = el.getContext('2d');
+    const nums=labels.map(Number);
+    const series=datasets.map((d,i)=>({ name:d.label||`Series ${i+1}`, data:d.data.map((v,j)=>({x:nums[j],y:v??null})) }));
+    const hasY1=options.y1 && datasets.length>=2;
 
-    const ds = datasets.map((d, i) => ({
-      label: d.label || `Series ${i + 1}`,
-      data: d.data,
-      borderColor: d.color || getColor(i),
-      backgroundColor: (d.color || getColor(i)) + '18',
-      borderWidth: d.borderWidth || 2,
-      pointRadius: d.pointRadius !== undefined ? d.pointRadius : 0,
-      pointHoverRadius: 4,
-      tension: 0.3,
-      fill: d.fill || false,
-      yAxisID: d.yAxisID || 'y',
-      hidden: d.hidden || false,
-      ...d.extra
-    }));
+    const yaxis=hasY1?[
+      {title:{text:options.yTitle||'',style:{fontSize:'12px',fontFamily:font}},labels:{formatter:v=>v!=null?v.toFixed(1):'',style:{fontSize:'11px'}}},
+      {opposite:true,title:{text:options.y1Title||'',style:{fontSize:'12px',fontFamily:font}},labels:{formatter:v=>v!=null?v.toFixed(1):'',style:{fontSize:'11px'}}}
+    ]:[{title:{text:options.yTitle||'',style:{fontSize:'12px',fontFamily:font}},labels:{formatter:v=>v!=null?v.toFixed(1):'',style:{fontSize:'11px'}}}];
 
-    const cfg = {
-      type: 'line',
-      data: { labels, datasets: ds },
-      options: structuredClone(baseOptions)
+    const cfg={
+      chart:{type:'area',height:'100%',background:'transparent',fontFamily:font,
+        toolbar:{show:true,tools:{download:false,selection:true,zoom:true,zoomin:true,zoomout:true,pan:true,reset:true}},
+        animations:{enabled:true,easing:'easeinout',speed:700,dynamicAnimation:{speed:350}},
+        zoom:{enabled:true,type:'x'}},
+      series,
+      xaxis:{type:'numeric',title:{text:options.xTitle||'',style:{fontSize:'12px',fontFamily:font}},
+        labels:{formatter:v=>Math.round(v),style:{fontSize:'11px'}},tickAmount:options.maxTicksX||12},
+      yaxis,
+      annotations:{xaxis:toApexAnnotations(options.annotations)},
+      colors:datasets.map((d,i)=>d.color||getColor(i)),
+      stroke:{curve:'smooth',width:datasets.length>3?1.5:2.2},
+      fill:{type:'gradient',gradient:{shadeIntensity:1,opacityFrom:0.4,opacityTo:0.05,stops:[0,92,100]}},
+      dataLabels:{enabled:false},
+      tooltip:{theme:'light',x:{formatter:v=>`T+${v}s`},style:{fontSize:'12px',fontFamily:font}},
+      grid:{borderColor:'rgba(0,0,0,0.05)',strokeDashArray:3,padding:{left:8,right:8}},
+      legend:{position:'top',fontSize:'12px',fontFamily:font,markers:{width:8,height:8,radius:2}}
     };
-
-    if (options.xTitle) cfg.options.scales.x.title = { display: true, text: options.xTitle, color: tickColor, font: { family: fontFamily, size: 12 } };
-    if (options.yTitle) cfg.options.scales.y.title = { display: true, text: options.yTitle, color: tickColor, font: { family: fontFamily, size: 12 } };
-    if (options.y1) {
-      cfg.options.scales.y1 = {
-        position: 'right',
-        grid: { drawOnChartArea: false, color: gridColor },
-        ticks: { color: tickColor, font: { family: fontFamily, size: 11 } },
-        title: options.y1Title ? { display: true, text: options.y1Title, color: tickColor, font: { family: fontFamily, size: 12 } } : undefined
-      };
-    }
-    if (options.annotations) cfg.options.plugins.annotation = { annotations: options.annotations };
-    if (options.hideLegend) cfg.options.plugins.legend.display = false;
-    if (options.maxTicksX) cfg.options.scales.x.ticks.maxTicksLimit = options.maxTicksX;
-    if (options.plugins) Object.assign(cfg.options.plugins, options.plugins);
-
-    instances[canvasId] = new Chart(ctx, cfg);
-    return instances[canvasId];
+    if(options.hideLegend) cfg.legend.show=false;
+    const c=new ApexCharts(el,cfg); c.render(); instances[containerId]=c; return c;
   }
 
-  function createBarChart(canvasId, labels, datasets, options = {}) {
-    destroyChart(canvasId);
-    const el = document.getElementById(canvasId);
-    if (!el) return null;
-    const ctx = el.getContext('2d');
+  /* ---- BAR CHART ---- */
+  function createBarChart(containerId, labels, datasets, options={}){
+    destroyChart(containerId);
+    const el=document.getElementById(containerId); if(!el) return null; el.innerHTML='';
 
-    const ds = datasets.map((d, i) => ({
-      label: d.label || `Series ${i + 1}`,
-      data: d.data,
-      backgroundColor: d.colors || d.color || getColor(i),
-      borderColor: d.borderColor || 'transparent',
-      borderWidth: d.borderWidth || 0,
-      borderRadius: 4,
-      barPercentage: 0.7,
-      ...d.extra
-    }));
-
-    const cfg = {
-      type: 'bar',
-      data: { labels, datasets: ds },
-      options: structuredClone(baseOptions)
+    const series=datasets.map((d,i)=>({name:d.label||`Series ${i+1}`,data:d.data}));
+    const cfg={
+      chart:{type:'bar',height:'100%',stacked:!!options.stacked,background:'transparent',fontFamily:font,
+        toolbar:{show:false},animations:{enabled:true,easing:'easeinout',speed:600}},
+      series,
+      xaxis:{categories:labels,title:{text:options.xTitle||''},labels:{style:{fontSize:'10px'},rotate:0,maxHeight:40},tickAmount:15},
+      yaxis:{title:{text:options.yTitle||''}},
+      colors:datasets.map((d,i)=>d.color||getColor(i)),
+      plotOptions:{bar:{borderRadius:3,columnWidth:'55%'}},
+      dataLabels:{enabled:false},
+      tooltip:{theme:'light'},
+      grid:{borderColor:'rgba(0,0,0,0.05)',strokeDashArray:3},
+      legend:{position:'top',fontSize:'12px',fontFamily:font}
     };
-    if (options.horizontal) {
-      cfg.options.indexAxis = 'y';
-    }
-    if (options.stacked) {
-      cfg.options.scales.x.stacked = true;
-      cfg.options.scales.y.stacked = true;
-    }
-    if (options.hideLegend) cfg.options.plugins.legend.display = false;
-    if (options.xTitle) cfg.options.scales.x.title = { display: true, text: options.xTitle, color: tickColor, font: { family: fontFamily, size: 12 } };
-    if (options.yTitle) cfg.options.scales.y.title = { display: true, text: options.yTitle, color: tickColor, font: { family: fontFamily, size: 12 } };
-
-    instances[canvasId] = new Chart(ctx, cfg);
-    return instances[canvasId];
+    if(options.hideLegend) cfg.legend.show=false;
+    const c=new ApexCharts(el,cfg); c.render(); instances[containerId]=c; return c;
   }
 
-  function createScatterChart(canvasId, datasets, options = {}) {
-    destroyChart(canvasId);
-    const el = document.getElementById(canvasId);
-    if (!el) return null;
-    const ctx = el.getContext('2d');
+  /* ---- SCATTER CHART ---- */
+  function createScatterChart(containerId, datasets, options={}){
+    destroyChart(containerId);
+    const el=document.getElementById(containerId); if(!el) return null; el.innerHTML='';
 
-    const ds = datasets.map((d, i) => ({
-      label: d.label || `Series ${i + 1}`,
-      data: d.data,
-      backgroundColor: (d.color || getColor(i)) + '80',
-      borderColor: d.color || getColor(i),
-      borderWidth: 1,
-      pointRadius: d.pointRadius || 3,
-      pointHoverRadius: 6,
-      ...d.extra
-    }));
-
-    const cfg = {
-      type: 'scatter',
-      data: { datasets: ds },
-      options: structuredClone(baseOptions)
+    const series=datasets.map((d,i)=>({name:d.label||`Series ${i+1}`,data:d.data.map(p=>({x:p.x,y:p.y}))}));
+    const cfg={
+      chart:{type:'scatter',height:'100%',background:'transparent',fontFamily:font,
+        toolbar:{show:false},zoom:{enabled:true,type:'xy'},animations:{enabled:true}},
+      series,
+      xaxis:{title:{text:options.xTitle||''},tickAmount:10,labels:{style:{fontSize:'11px'}}},
+      yaxis:{title:{text:options.yTitle||''},labels:{style:{fontSize:'11px'}}},
+      colors:datasets.map((d,i)=>d.color||getColor(i)),
+      markers:{size:datasets[0]?.pointRadius||3,strokeWidth:0},
+      tooltip:{theme:'light'},
+      grid:{borderColor:'rgba(0,0,0,0.05)',strokeDashArray:3}
     };
-    if (options.xTitle) cfg.options.scales.x.title = { display: true, text: options.xTitle, color: tickColor, font: { family: fontFamily, size: 12 } };
-    if (options.yTitle) cfg.options.scales.y.title = { display: true, text: options.yTitle, color: tickColor, font: { family: fontFamily, size: 12 } };
-
-    instances[canvasId] = new Chart(ctx, cfg);
-    return instances[canvasId];
+    const c=new ApexCharts(el,cfg); c.render(); instances[containerId]=c; return c;
   }
 
-  function createDoughnutChart(canvasId, labels, data, colors, options = {}) {
-    destroyChart(canvasId);
-    const el = document.getElementById(canvasId);
-    if (!el) return null;
-    const ctx = el.getContext('2d');
+  /* ---- DONUT CHART ---- */
+  function createDoughnutChart(containerId, labels, data, colors, options={}){
+    destroyChart(containerId);
+    const el=document.getElementById(containerId); if(!el) return null; el.innerHTML='';
 
-    const cfg = {
-      type: 'doughnut',
-      data: {
-        labels,
-        datasets: [{
-          data,
-          backgroundColor: colors || labels.map((_, i) => getColor(i)),
-          borderColor: '#0a0e1a',
-          borderWidth: 3,
-          hoverOffset: 6
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        cutout: '68%',
-        animation: { duration: 600 },
-        plugins: {
-          legend: {
-            position: 'right',
-            labels: { color: tickColor, font: { family: fontFamily, size: 11 }, boxWidth: 12, padding: 12, usePointStyle: true }
-          },
-          tooltip: baseOptions.plugins.tooltip
-        }
-      }
+    const cfg={
+      chart:{type:'donut',height:'100%',background:'transparent',fontFamily:font,
+        animations:{enabled:true,easing:'easeinout',speed:700}},
+      series:data,
+      labels,
+      colors:colors||labels.map((_,i)=>getColor(i)),
+      plotOptions:{pie:{donut:{size:'68%',labels:{show:true,total:{show:true,label:'Total',fontSize:'14px',fontWeight:600,color:'#475569'}}}}},
+      dataLabels:{enabled:false},
+      legend:{position:'bottom',fontSize:'12px',fontFamily:font},
+      stroke:{show:true,width:3,colors:['#fff']},
+      tooltip:{theme:'light'}
     };
-    if (options.hideLegend) cfg.options.plugins.legend.display = false;
-
-    instances[canvasId] = new Chart(ctx, cfg);
-    return instances[canvasId];
+    if(options.hideLegend) cfg.legend.show=false;
+    const c=new ApexCharts(el,cfg); c.render(); instances[containerId]=c; return c;
   }
 
-  function buildAnnotations(anomalyRegions, redlines) {
-    const annotations = {};
-    if (anomalyRegions) {
-      anomalyRegions.forEach((r, i) => {
-        const color = r.severity === 'CRITICAL' ? 'rgba(239,68,68,0.08)' : r.severity === 'WARNING' ? 'rgba(245,158,11,0.08)' : 'rgba(59,130,246,0.08)';
-        annotations['region_' + i] = {
-          type: 'box',
-          xMin: r.start,
-          xMax: r.end,
-          backgroundColor: color,
-          borderWidth: 0,
-          label: { display: false }
-        };
+  /* ---- BUILD ANNOTATIONS (same API as before) ---- */
+  function buildAnnotations(anomalyRegions, redlines){
+    const ann={};
+    if(anomalyRegions){
+      anomalyRegions.forEach((r,i)=>{
+        const clr=r.severity==='CRITICAL'?'rgba(239,68,68,.10)':r.severity==='WARNING'?'rgba(245,158,11,.10)':'rgba(14,165,233,.10)';
+        ann['region_'+i]={type:'box',xMin:r.start,xMax:r.end,backgroundColor:clr};
       });
     }
-    if (redlines) {
-      Object.entries(redlines).forEach(([key, val]) => {
-        annotations['redline_' + key] = {
-          type: 'line',
-          yMin: val,
-          yMax: val,
-          borderColor: 'rgba(239,68,68,0.5)',
-          borderWidth: 1,
-          borderDash: [5, 5],
-          label: {
-            display: true,
-            content: key,
-            position: 'end',
-            color: '#ef4444',
-            backgroundColor: 'rgba(239,68,68,0.1)',
-            font: { size: 9, family: fontFamily }
-          }
-        };
-      });
-    }
-    return annotations;
+    return ann;
   }
 
-  function getInstances() { return instances; }
-
-  return { createLineChart, createBarChart, createScatterChart, createDoughnutChart, destroyChart, buildAnnotations, getInstances, COLORS };
+  function getInstances(){ return instances; }
+  return {createLineChart,createBarChart,createScatterChart,createDoughnutChart,destroyChart,buildAnnotations,getInstances,COLORS};
 })();
