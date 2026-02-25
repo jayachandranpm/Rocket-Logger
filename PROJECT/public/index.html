@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rocket Data Logger &amp; Analyzer</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.1.0/dist/chartjs-plugin-annotation.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+
+  <!-- SIDEBAR -->
+  <nav class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-icon">&lt;/&gt;</div>
+      <span class="logo-text">ROCKET DLA</span>
+      <span class="logo-sub">Data Logger &amp; Analyzer</span>
+    </div>
+
+    <div class="sidebar-pills">
+      <button class="pill active" data-view="dashboard" onclick="switchView('dashboard')">
+        <span class="pill-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></span>
+        <span class="pill-text">Dashboard</span>
+      </button>
+      <button class="pill" data-view="telemetry" onclick="switchView('telemetry')">
+        <span class="pill-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+        <span class="pill-text">Telemetry</span>
+      </button>
+      <button class="pill" data-view="anomalies" onclick="switchView('anomalies')">
+        <span class="pill-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+        <span class="pill-text">Anomalies</span>
+        <span class="pill-badge" id="anomaly-badge">0</span>
+      </button>
+      <button class="pill" data-view="analysis" onclick="switchView('analysis')">
+        <span class="pill-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+        <span class="pill-text">Analysis</span>
+      </button>
+      <button class="pill" data-view="events" onclick="switchView('events')">
+        <span class="pill-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
+        <span class="pill-text">Events</span>
+      </button>
+      <button class="pill" data-view="chatbot" onclick="switchView('chatbot')">
+        <span class="pill-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg></span>
+        <span class="pill-text">AI Analyst</span>
+      </button>
+      <button class="pill" data-view="settings" onclick="switchView('settings')">
+        <span class="pill-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></span>
+        <span class="pill-text">Settings</span>
+      </button>
+    </div>
+
+    <div class="sidebar-upload">
+      <label class="upload-btn" for="csv-upload">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>Upload CSV</span>
+        <input type="file" id="csv-upload" accept=".csv" onchange="uploadCSV(this)">
+      </label>
+      <div class="current-file" id="current-file">spacex_crs16_telemetry.csv</div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="engine-status" id="engine-status">
+        <span class="status-dot green"></span>
+        <span>System Nominal</span>
+      </div>
+    </div>
+  </nav>
+
+  <!-- MAIN CONTENT -->
+  <main class="main-content" id="main-content">
+
+    <!-- DASHBOARD -->
+    <section class="view active" id="view-dashboard">
+      <div class="view-header">
+        <h1>Mission Control Dashboard</h1>
+        <div class="header-badge">SpaceX CRS-16  |  Falcon 9 Block 5</div>
+      </div>
+
+      <div class="kpi-grid" id="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Records</div>
+          <div class="kpi-value" id="kpi-records">--</div>
+          <div class="kpi-sub">telemetry samples</div>
+        </div>
+        <div class="kpi-card warning">
+          <div class="kpi-label">Anomalies</div>
+          <div class="kpi-value" id="kpi-anomalies">--</div>
+          <div class="kpi-sub">detected issues</div>
+        </div>
+        <div class="kpi-card critical">
+          <div class="kpi-label">Critical</div>
+          <div class="kpi-value" id="kpi-critical">--</div>
+          <div class="kpi-sub">severe events</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Events</div>
+          <div class="kpi-value" id="kpi-events">--</div>
+          <div class="kpi-sub">anomaly clusters</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Duration</div>
+          <div class="kpi-value" id="kpi-duration">--</div>
+          <div class="kpi-sub">seconds</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Parameters</div>
+          <div class="kpi-value" id="kpi-params">--</div>
+          <div class="kpi-sub">sensor channels</div>
+        </div>
+      </div>
+
+      <div class="chart-grid-2">
+        <div class="chart-container">
+          <div class="chart-header">
+            <h3>Velocity</h3>
+            <span class="chart-unit">m/s</span>
+          </div>
+          <canvas id="dash-velocity-chart"></canvas>
+        </div>
+        <div class="chart-container">
+          <div class="chart-header">
+            <h3>Altitude</h3>
+            <span class="chart-unit">km</span>
+          </div>
+          <canvas id="dash-altitude-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-grid-2">
+        <div class="chart-container">
+          <div class="chart-header">
+            <h3>Dynamic Pressure (Q)</h3>
+            <span class="chart-unit">Pa</span>
+          </div>
+          <canvas id="dash-q-chart"></canvas>
+        </div>
+        <div class="chart-container">
+          <div class="chart-header">
+            <h3>Anomaly Distribution</h3>
+          </div>
+          <canvas id="dash-anomaly-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="events-preview">
+        <h3>Recent Anomaly Events</h3>
+        <div class="events-list" id="dash-events-list"></div>
+      </div>
+    </section>
+
+    <!-- TELEMETRY -->
+    <section class="view" id="view-telemetry">
+      <div class="view-header">
+        <h1>Telemetry Data Explorer</h1>
+        <div class="view-controls">
+          <select id="telemetry-param-select" multiple></select>
+          <button class="btn btn-primary" onclick="loadTelemetryChart()">Plot Selected</button>
+          <button class="btn btn-secondary" onclick="plotAllParams()">Plot All Key Params</button>
+        </div>
+      </div>
+
+      <div class="time-range-slider">
+        <label>Time Range: <span id="time-range-label">0s - 528s</span></label>
+        <div class="range-inputs">
+          <input type="range" id="time-start" min="0" max="528" value="0" oninput="updateTimeRange()">
+          <input type="range" id="time-end" min="0" max="528" value="528" oninput="updateTimeRange()">
+        </div>
+      </div>
+
+      <div class="chart-container full-width">
+        <canvas id="telemetry-main-chart"></canvas>
+      </div>
+
+      <div class="param-cards" id="param-cards"></div>
+    </section>
+
+    <!-- ANOMALIES -->
+    <section class="view" id="view-anomalies">
+      <div class="view-header">
+        <h1>Anomaly Detection Report</h1>
+        <div class="view-controls">
+          <div class="filter-pills">
+            <button class="filter-pill active" onclick="filterAnomalies('all', this)">All</button>
+            <button class="filter-pill critical" onclick="filterAnomalies('CRITICAL', this)">Critical</button>
+            <button class="filter-pill warning" onclick="filterAnomalies('WARNING', this)">Warning</button>
+            <button class="filter-pill caution" onclick="filterAnomalies('CAUTION', this)">Caution</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="anomaly-summary-bar" id="anomaly-summary-bar"></div>
+
+      <div class="chart-container full-width">
+        <div class="chart-header"><h3>Anomaly Timeline</h3></div>
+        <canvas id="anomaly-timeline-chart"></canvas>
+      </div>
+
+      <div class="anomaly-table-container">
+        <table class="anomaly-table" id="anomaly-table">
+          <thead>
+            <tr>
+              <th>Severity</th>
+              <th>Type</th>
+              <th>Parameter</th>
+              <th>Value</th>
+              <th>Time (T+)</th>
+              <th>Description</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="anomaly-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ANALYSIS -->
+    <section class="view" id="view-analysis">
+      <div class="view-header"><h1>Deep Analysis</h1></div>
+
+      <div class="analysis-grid">
+        <div class="chart-container">
+          <div class="chart-header"><h3>Velocity vs Altitude (Trajectory)</h3></div>
+          <canvas id="analysis-scatter-chart"></canvas>
+        </div>
+        <div class="chart-container">
+          <div class="chart-header"><h3>Acceleration Profile</h3></div>
+          <canvas id="analysis-accel-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="analysis-grid">
+        <div class="chart-container">
+          <div class="chart-header"><h3>Mach Number &amp; Dynamic Pressure</h3></div>
+          <canvas id="analysis-mach-chart"></canvas>
+        </div>
+        <div class="chart-container">
+          <div class="chart-header"><h3>Flight Angle (Gravity Turn)</h3></div>
+          <canvas id="analysis-angle-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="stats-container">
+        <h3>Parameter Statistics</h3>
+        <table class="stats-table" id="stats-table">
+          <thead>
+            <tr>
+              <th>Parameter</th>
+              <th>Min</th>
+              <th>Max</th>
+              <th>Mean</th>
+              <th>Std Dev</th>
+              <th>Median</th>
+              <th>Limit Low</th>
+              <th>Limit High</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="stats-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- EVENTS -->
+    <section class="view" id="view-events">
+      <div class="view-header">
+        <h1>Anomaly Events</h1>
+        <p class="view-description">Clustered anomaly events with root cause analysis</p>
+      </div>
+      <div class="events-container" id="events-container"></div>
+    </section>
+
+    <!-- CHATBOT -->
+    <section class="view" id="view-chatbot">
+      <div class="view-header">
+        <h1>AI Rocket Analyst</h1>
+        <div class="view-controls">
+          <span class="ai-badge">Powered by Google Gemini 2.5 Flash</span>
+          <button class="btn btn-secondary" onclick="resetChat()">Clear Chat</button>
+        </div>
+      </div>
+
+      <div class="chat-container">
+        <div class="chat-messages" id="chat-messages">
+          <div class="chat-message assistant">
+            <div class="msg-avatar">AI</div>
+            <div class="msg-content">
+              <div class="msg-text">
+                <h3>Welcome to the Rocket AI Analyst</h3>
+                <p>I analyse SpaceX CRS-16 (Falcon 9) launch telemetry. I can help you understand flight data, detect anomalies, and provide engineering insights.</p>
+                <p><strong>Try asking:</strong></p>
+                <ul>
+                  <li>"Give me an overview of the flight"</li>
+                  <li>"What anomalies were detected?"</li>
+                  <li>"Show the velocity profile"</li>
+                  <li>"What happened around Max Q?"</li>
+                  <li>"Analyse the acceleration at MECO"</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-chart-area" id="chat-chart-area" style="display:none;">
+          <div class="chart-container">
+            <canvas id="chat-chart"></canvas>
+          </div>
+        </div>
+
+        <div class="chat-input-area">
+          <div class="suggested-queries">
+            <button class="suggestion" onclick="sendSuggestion('Give me a summary of all anomalies')">Anomaly Summary</button>
+            <button class="suggestion" onclick="sendSuggestion('Show the velocity and altitude profile')">Velocity &amp; Altitude</button>
+            <button class="suggestion" onclick="sendSuggestion('Show dynamic pressure around Max Q')">Max Q Analysis</button>
+            <button class="suggestion" onclick="sendSuggestion('What are the most critical issues?')">Critical Issues</button>
+          </div>
+          <div class="chat-input-row">
+            <input type="text" id="chat-input" placeholder="Ask about telemetry, anomalies, or request visualisations..."
+              onkeydown="if(event.key==='Enter') sendMessage()">
+            <button class="btn btn-primary chat-send" onclick="sendMessage()">
+              <span>Send</span>
+              <svg class="send-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings">
+      <div class="view-header">
+        <h1>Settings</h1>
+      </div>
+
+      <div class="settings-container">
+        <div class="settings-section">
+          <h3>Gemini AI API Key</h3>
+          <p>Enter your Google Gemini API key to enable full AI-powered analysis. The key is encrypted (AES-256) before being stored on the server.</p>
+
+          <div id="api-key-status-banner"></div>
+
+          <div class="settings-field">
+            <label>API Key</label>
+            <div class="settings-input-row">
+              <input type="password" class="settings-input" id="settings-api-key" placeholder="Enter your Gemini API key..." autocomplete="off">
+              <button class="toggle-vis-btn" id="toggle-key-vis" onclick="SettingsModule.toggleKeyVisibility()">Show</button>
+            </div>
+          </div>
+
+          <div class="settings-actions">
+            <button class="btn btn-primary" onclick="SettingsModule.saveApiKey()">Save &amp; Activate</button>
+            <button class="btn btn-secondary" onclick="SettingsModule.removeApiKey()">Remove Key</button>
+            <span class="settings-status" id="settings-status"></span>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3>About</h3>
+          <p>Rocket Data Logger &amp; Analyzer -- SpaceX CRS-16 Falcon 9 Block 5 telemetry analysis platform.</p>
+          <p>AI analysis powered by Google Gemini 2.5 Flash. Charts by Chart.js.</p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script src="js/charts.js"></script>
+  <script src="js/anomaly.js"></script>
+  <script src="js/chatbot.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

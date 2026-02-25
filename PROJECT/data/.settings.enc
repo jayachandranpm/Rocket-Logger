@@ -1,0 +1,8 @@
+{
+  "geminiApiKey": {
+    "iv": "fc0d2af70cd05586ab78c8e5c8b21a3c",
+    "encrypted": "3b7a255a6c2b0373c9877f6ba45e46521623866779d803411bdf8dffa927489d77c4255c501829",
+    "authTag": "672bc848ee0ee7d823d214eee9af4ff6"
+  },
+  "updatedAt": "2026-02-23T07:41:56.031Z"
+}
