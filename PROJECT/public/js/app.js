@@ -14,7 +14,17 @@ const VIEW_TITLES={
 };
 
 /* -------- INIT -------- */
-document.addEventListener('DOMContentLoaded',()=>initApp());
+document.addEventListener('DOMContentLoaded',()=>{
+  initApp();
+  // Close param dropdown when clicking outside
+  document.addEventListener('click',e=>{
+    const dd=document.getElementById('param-dropdown');
+    if(dd && !dd.contains(e.target)){
+      document.getElementById('param-dropdown-toggle')?.classList.remove('open');
+      document.getElementById('param-dropdown-menu')?.classList.remove('open');
+    }
+  });
+});
 
 async function initApp(){
   showNotification('Loading telemetry data…','info');
@@ -58,6 +68,7 @@ function switchView(name){
   else if(name==='anomalies') renderAnomaliesView();
   else if(name==='analysis') renderAnalysisView();
   else if(name==='events') renderEventsView();
+  else if(name==='chatbot') ChatModule.init();
   else if(name==='settings') SettingsModule.loadStatus();
 }
 
@@ -127,17 +138,27 @@ function renderDashEvents(){
 /* ========================================================
    TELEMETRY
    ======================================================== */
+let _selectedParams=new Set(['velocity_ms','altitude_km']);
+
 function populateTelemetrySelects(){
-  const sel=document.getElementById('telemetry-param-select'); if(!sel) return;
-  sel.innerHTML='';
+  const menu=document.getElementById('param-dropdown-menu'); if(!menu) return;
   const numericCols=columnsData.filter(c=>c.isNumeric&&c.name!=='mission_time_s');
-  numericCols.forEach(c=>{
-    const opt=document.createElement('option');
-    opt.value=c.name; opt.textContent=c.label||c.name;
-    if(c.name==='velocity_ms'||c.name==='altitude_km') opt.selected=true;
-    sel.appendChild(opt);
-  });
-  sel.size=Math.min(numericCols.length,6);
+
+  let html=numericCols.map(c=>{
+    const checked=_selectedParams.has(c.name)?'checked':'';
+    const sel=_selectedParams.has(c.name)?' selected':'';
+    return `<label class="param-dropdown-item${sel}" data-param="${c.name}">`
+      +`<input type="checkbox" ${checked} onchange="toggleParam('${c.name}',this)">`
+      +`<span class="param-dropdown-item-label">${c.label||c.name}</span>`
+      +(c.unit?`<span class="param-dropdown-item-unit">${c.unit}</span>`:'')
+      +`</label>`;
+  }).join('');
+
+  html+=`<div class="param-dropdown-actions">`
+    +`<button class="select-all" onclick="paramSelectAll()">Select All</button>`
+    +`<button onclick="paramDeselectAll()">Clear All</button></div>`;
+  menu.innerHTML=html;
+  updateDropdownLabel();
 
   // Update time range sliders
   if(telemetryData.length){
@@ -149,6 +170,43 @@ function populateTelemetrySelects(){
   }
 }
 
+function toggleParamDropdown(){
+  const toggle=document.getElementById('param-dropdown-toggle');
+  const menu=document.getElementById('param-dropdown-menu');
+  toggle.classList.toggle('open');
+  menu.classList.toggle('open');
+}
+
+function toggleParam(name,cb){
+  if(cb.checked) _selectedParams.add(name); else _selectedParams.delete(name);
+  const item=cb.closest('.param-dropdown-item');
+  if(item) item.classList.toggle('selected',cb.checked);
+  updateDropdownLabel();
+}
+
+function paramSelectAll(){
+  const menu=document.getElementById('param-dropdown-menu');
+  menu.querySelectorAll('input[type="checkbox"]').forEach(cb=>{cb.checked=true;const n=cb.closest('.param-dropdown-item').dataset.param;_selectedParams.add(n);cb.closest('.param-dropdown-item').classList.add('selected');});
+  updateDropdownLabel();
+}
+
+function paramDeselectAll(){
+  const menu=document.getElementById('param-dropdown-menu');
+  menu.querySelectorAll('input[type="checkbox"]').forEach(cb=>{cb.checked=false;cb.closest('.param-dropdown-item').classList.remove('selected');});
+  _selectedParams.clear();
+  updateDropdownLabel();
+}
+
+function updateDropdownLabel(){
+  const lbl=document.getElementById('param-dropdown-label');
+  const n=_selectedParams.size;
+  if(n===0) lbl.innerHTML='Select Metrics';
+  else if(n<=2){
+    const colMap=Object.fromEntries(columnsData.map(c=>[c.name,c.label||c.name]));
+    lbl.innerHTML=[..._selectedParams].map(p=>colMap[p]||p).join(', ')+`<span class="param-dropdown-count">${n}</span>`;
+  } else lbl.innerHTML=`${n} metrics selected<span class="param-dropdown-count">${n}</span>`;
+}
+
 function updateTimeRange(){
   const s=parseInt(document.getElementById('time-start').value);
   const e=parseInt(document.getElementById('time-end').value);
@@ -156,8 +214,7 @@ function updateTimeRange(){
 }
 
 function loadTelemetryChart(){
-  const sel=document.getElementById('telemetry-param-select'); if(!sel) return;
-  const params=Array.from(sel.selectedOptions).map(o=>o.value);
+  const params=[..._selectedParams];
   if(!params.length) return;
   const s=parseInt(document.getElementById('time-start').value);
   const e=parseInt(document.getElementById('time-end').value);
@@ -175,8 +232,14 @@ function loadTelemetryChart(){
 
 function plotAllParams(){
   const keyParams=['velocity_ms','altitude_km','acceleration_ms2','dynamic_pressure_pa','mach_number','angle_deg'];
-  const sel=document.getElementById('telemetry-param-select');
-  Array.from(sel.options).forEach(o=>{ o.selected=keyParams.includes(o.value); });
+  _selectedParams=new Set(keyParams);
+  const menu=document.getElementById('param-dropdown-menu');
+  if(menu) menu.querySelectorAll('.param-dropdown-item').forEach(item=>{
+    const p=item.dataset.param;
+    const cb=item.querySelector('input[type="checkbox"]');
+    if(cb){cb.checked=keyParams.includes(p);item.classList.toggle('selected',cb.checked);}
+  });
+  updateDropdownLabel();
   loadTelemetryChart();
 }
 
@@ -198,8 +261,13 @@ function renderParamCards(highlight){
 }
 
 function selectParam(p){
-  const sel=document.getElementById('telemetry-param-select');
-  Array.from(sel.options).forEach(o=>{ o.selected=(o.value===p); });
+  _selectedParams=new Set([p]);
+  const menu=document.getElementById('param-dropdown-menu');
+  if(menu) menu.querySelectorAll('.param-dropdown-item').forEach(item=>{
+    const cb=item.querySelector('input[type="checkbox"]');
+    if(cb){cb.checked=(item.dataset.param===p);item.classList.toggle('selected',cb.checked);}
+  });
+  updateDropdownLabel();
   loadTelemetryChart();
 }
 

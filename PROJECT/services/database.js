@@ -102,6 +102,27 @@ function clearChatHistory(sessionId) {
   return true;
 }
 
+function getAllChatSessions() {
+  const sessions = [];
+  for (const [id, session] of chatSessions) {
+    const msgs = chatMessages.get(id) || [];
+    const firstUserMsg = msgs.find(m => m.role === 'User');
+    sessions.push({
+      ...session,
+      title: firstUserMsg ? firstUserMsg.content.substring(0, 80) : 'New Chat',
+      messageCount: msgs.length,
+    });
+  }
+  sessions.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  return sessions;
+}
+
+function deleteChatSession(sessionId) {
+  chatSessions.delete(sessionId);
+  chatMessages.delete(sessionId);
+  return true;
+}
+
 /* -------- API Key Management -------- */
 
 function saveApiKey(keyName, apiKeyValue, description = null) {
@@ -162,6 +183,8 @@ module.exports = {
   addChatMessage,
   getChatHistory,
   clearChatHistory,
+  getAllChatSessions,
+  deleteChatSession,
   saveApiKey,
   getApiKey,
   getApiKeyStatus,

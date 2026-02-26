@@ -39,6 +39,27 @@ router.post('/session', (req, res) => {
   }
 });
 
+/* GET /api/chat/sessions  -  list all chat sessions */
+router.get('/sessions', (req, res) => {
+  try {
+    const sessions = db.getAllChatSessions();
+    res.json({ sessions });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/* DELETE /api/chat/session/:sessionId  -  delete a chat session */
+router.delete('/session/:sessionId', (req, res) => {
+  try {
+    const { sessionId } = req.params;
+    db.deleteChatSession(sessionId);
+    res.json({ success: true, sessionId });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 /* GET /api/chat/history/:sessionId  -  get chat history for a session */
 router.get('/history/:sessionId', (req, res) => {
   try {
@@ -66,6 +87,9 @@ router.post('/', async (req, res) => {
     const actualSessionId = sessionId || 'default';
     const ctx = getDataContext ? getDataContext() : {};
     
+    // Persist user message
+    db.addChatMessage(actualSessionId, 'User', message);
+    
     if (!geminiService) return res.json(fallback(message, ctx, actualSessionId));
     
     const response = await geminiService.chat(
@@ -74,6 +98,9 @@ router.post('/', async (req, res) => {
       ctx.summary,
       actualSessionId
     );
+    
+    // Persist assistant response
+    db.addChatMessage(actualSessionId, 'Assistant', response.text || '', response.chartRequest || null);
     
     res.json({
       ...response,
